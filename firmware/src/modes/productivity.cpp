@@ -1,6 +1,5 @@
 #include "productivity.h"
 #include "../config.h"
-#include "../app_state.h"
 #include "../display/gfx_primitives.h"
 #include "../animation/themes.h"
 #include <cstdio>
@@ -64,7 +63,6 @@ bool pomoUpdate(
         return false;
     }
 
-    // Phase completed!
     ps.remainingSec = 0;
     uint8_t idx = AppState.cfg.pomoPreset & 1;
     if (ps.phase == PomoPhase::FOCUS) {
@@ -76,6 +74,7 @@ bool pomoUpdate(
             AppState.cfg.streakDays,
             AppState.cfg.totalFocusSessions
         );
+        if (AppState.cfg.happiness < 96) AppState.cfg.happiness = static_cast<uint8_t>(AppState.cfg.happiness + 4);
         AppState.saveStats();
 
         ps.phase = PomoPhase::BREAK;
@@ -94,10 +93,17 @@ bool pomoUpdate(
     }
 }
 
-void drawPomodoroScreen(const PomodoroState& ps, uint32_t nowMs, const ColorTheme& th) {
+void drawPomodoroScreen(const PomodoroState& ps, const AuraState& auraSnap, uint32_t nowMs, const ColorTheme& th) {
+    Gfx::tf.reset();
     bool isBreak = (ps.phase == PomoPhase::BREAK);
     bool blinkOff = (ps.phase != PomoPhase::IDLE && !ps.running && ((nowMs / 450) % 2));
     uint16_t ringC = isBreak ? th.accent2 : (ps.phase == PomoPhase::FOCUS ? th.accent : th.muted);
+
+    // Subtle soft ambient glow pulse during active sprint
+    if (ps.running) {
+        float breathe = 0.5f + 0.5f * fastSin(static_cast<float>(nowMs) * 0.0022f);
+        Gfx::glowHalo(119, 108, th.bg, ringC, static_cast<uint8_t>(42 + breathe * 42));
+    }
 
     float frac = ps.totalSec ? static_cast<float>(ps.remainingSec) / static_cast<float>(ps.totalSec) : 0.0f;
     Gfx::ring(0, 360, 119, 109, th.track);
@@ -110,7 +116,12 @@ void drawPomodoroScreen(const PomodoroState& ps, uint32_t nowMs, const ColorThem
     if (ps.phase == PomoPhase::IDLE) snprintf(hdr, sizeof(hdr), "FOCUS %u/%u", POMO_FOCUS_MIN[idx], POMO_BREAK_MIN[idx]);
     else if (ps.phase == PomoPhase::FOCUS) snprintf(hdr, sizeof(hdr), "DEEP FOCUS");
     else snprintf(hdr, sizeof(hdr), "REST BREAK");
-    Gfx::textC(hdr, SCREEN_CX, 48, 2, ringC);
+    Gfx::textC(hdr, SCREEN_CX, 46, 2, ringC);
+
+    if (AppState.cfg.auraEnabled && AppState.cfg.auraAutoPomodoro && auraSnap.online) {
+        Gfx::textC(isBreak ? "ROOM: WARM BREAK" : "ROOM: DEEP FOCUS", SCREEN_CX, 66, 1,
+                   isBreak ? th.accent2 : th.green);
+    }
 
     if (!blinkOff) {
         uint32_t m = ps.remainingSec / 60;
@@ -118,7 +129,7 @@ void drawPomodoroScreen(const PomodoroState& ps, uint32_t nowMs, const ColorThem
         Gfx::digits4(static_cast<int>(m), static_cast<int>(s), SCREEN_CX, 84, 34, 62, 9, th.ink, true, false);
     }
 
-    // Today's session dots (up to 8 dots visible)
+    // Today's completed focus pips (up to 8 visible)
     int dotCount = AppState.cfg.todayFocusCount;
     if (dotCount > 8) dotCount = 8;
     if (dotCount > 0) {
@@ -136,7 +147,7 @@ void drawPomodoroScreen(const PomodoroState& ps, uint32_t nowMs, const ColorThem
 
     const char* hint = (ps.phase == PomoPhase::IDLE)
         ? "tap: start  3s: 25/50"
-        : (ps.running ? "tap: pause  3s: reset" : "tap: resume  3s: reset");
+        : (ps.running ? "tap: pause  2x: skip" : "tap: go  3s: reset");
     Gfx::textC(hint, SCREEN_CX, 204, 1, th.muted);
 }
 
@@ -155,6 +166,7 @@ void timerStart(TimerState& ts, uint8_t optIdx, uint32_t nowMs) {
 }
 
 void drawTimerSetScreen(const TimerState& ts, uint8_t optIdx, bool btnDown, uint32_t nowMs, const ColorTheme& th) {
+    Gfx::tf.reset();
     Gfx::textC("TIMER", SCREEN_CX, 48, 2, th.accent);
     int m = TIMER_OPTIONS[optIdx % NUM_TIMER_OPTIONS];
     if (m >= 10) {
@@ -165,19 +177,21 @@ void drawTimerSetScreen(const TimerState& ts, uint8_t optIdx, bool btnDown, uint
     }
     Gfx::textC("MIN", SCREEN_CX, 166, 2, th.muted);
     Gfx::statusDots(SCREEN_CX, 188, NUM_TIMER_OPTIONS, optIdx % NUM_TIMER_OPTIONS, 16, th.accent, th.muted);
-    Gfx::textC("tap: change (auto start)", SCREEN_CX, 206, 1, th.muted);
+    Gfx::textC("tap: +  2x: start now", SCREEN_CX, 206, 1, th.muted);
 
     float p = btnDown ? 0.0f : static_cast<float>(nowMs - ts.lastSetTapMs) / static_cast<float>(TIMER_START_DELAY_MS);
-    if (p > 1.0f) p = 1.0f;
-    Gfx::ring(0, 360, 119, 111, th.track);
-    Gfx::ring(270, 270 + 360.0f * p, 119, 111, th.green);
+    Gfx::bezelProgress(p, 119, 111, th.green, th.track);
 }
 
 void drawTimerRunScreen(const TimerState& ts, uint8_t optIdx, uint32_t nowMs, const ColorTheme& th) {
+    Gfx::tf.reset();
     uint32_t left = timerLeftMs(ts, nowMs);
     float f = ts.totalMs ? static_cast<float>(left) / static_cast<float>(ts.totalMs) : 0.0f;
     bool blinkOff = ts.paused && ((nowMs / 400) % 2);
-    uint16_t c = (f > 0.5f) ? th.green : ((f > 0.2f) ? th.gold : th.danger);
+    // Smooth gradient color shift from green -> gold -> danger coral!
+    uint16_t c = (f > 0.5f)
+        ? lerp565Int(th.gold, th.green, static_cast<uint8_t>((f - 0.5f) * 2.0f * 255.0f))
+        : lerp565Int(th.danger, th.gold, static_cast<uint8_t>(f * 2.0f * 255.0f));
     if (left < 10000 && !ts.paused && ((nowMs / 250) % 2)) c = th.ink;
 
     Gfx::ring(0, 360, 119, 109, th.track);
@@ -201,64 +215,93 @@ void drawTimerDoneOverlay(uint32_t nowMs, const ColorTheme& th) {
     Gfx::pillBadge("TIME UP!", SCREEN_CX, 196, 2, th.surface, th.green, th.green);
 }
 
-// ---------- Stopwatch ----------
+// ---------- Stopwatch with Lap Recording ----------
 
 uint32_t swElapsedMs(const StopwatchState& sw, uint32_t nowMs) {
     return sw.accumMs + (sw.running ? (nowMs - sw.startMs) : 0);
 }
 
-void drawStopwatchScreen(const StopwatchState& sw, uint32_t nowMs, const ColorTheme& th) {
+void swRecordLap(StopwatchState& sw, uint32_t nowMs) {
     uint32_t e = swElapsedMs(sw, nowMs);
-    Gfx::ring(0, 360, 119, 109, th.track);
-    Gfx::ring(270, 270 + 360.0f * (e % 60000) / 60000.0f, 119, 109, sw.running ? th.accent : th.muted);
-    Gfx::textC("STOPWATCH", SCREEN_CX, 48, 2, th.accent);
+    if (e == 0) return;
+    sw.lastLapMs = e;
+    sw.lapCount++;
+}
+
+void swReset(StopwatchState& sw) {
+    sw.running = false;
+    sw.startMs = 0;
+    sw.accumMs = 0;
+    sw.lastLapMs = 0;
+    sw.lapCount = 0;
+}
+
+void drawStopwatchScreen(const StopwatchState& sw, uint32_t nowMs, const ColorTheme& th) {
+    Gfx::tf.reset();
+    uint32_t e = swElapsedMs(sw, nowMs);
+    Gfx::bezelProgress(static_cast<float>(e % 60000) / 60000.0f, 119, 109, sw.running ? th.accent : th.muted, th.track);
+    Gfx::textC("STOPWATCH", SCREEN_CX, 44, 2, th.accent);
 
     uint32_t sec = e / 1000;
     if (sec < 3600) {
-        Gfx::digits4(static_cast<int>(sec / 60), static_cast<int>(sec % 60), SCREEN_CX, 76, 34, 62, 9, th.ink, true, false);
+        Gfx::digits4(static_cast<int>(sec / 60), static_cast<int>(sec % 60), SCREEN_CX, 72, 34, 62, 9, th.ink, true, false);
         int cs = static_cast<int>((e / 10) % 100);
-        Gfx::seg7(98, 150, 18, 30, 5, cs / 10, th.accent2);
-        Gfx::seg7(122, 150, 18, 30, 5, cs % 10, th.accent2);
+        Gfx::seg7(98, 144, 18, 28, 5, cs / 10, th.accent2);
+        Gfx::seg7(122, 144, 18, 28, 5, cs % 10, th.accent2);
     } else {
-        Gfx::digits4(static_cast<int>(sec / 3600), static_cast<int>((sec / 60) % 60), SCREEN_CX, 76, 34, 62, 9, th.ink, true, false);
+        Gfx::digits4(static_cast<int>(sec / 3600), static_cast<int>((sec / 60) % 60), SCREEN_CX, 72, 34, 62, 9, th.ink, true, false);
         int s = static_cast<int>(sec % 60);
-        Gfx::seg7(98, 150, 18, 30, 5, s / 10, th.accent2);
-        Gfx::seg7(122, 150, 18, 30, 5, s % 10, th.accent2);
+        Gfx::seg7(98, 144, 18, 28, 5, s / 10, th.accent2);
+        Gfx::seg7(122, 144, 18, 28, 5, s % 10, th.accent2);
     }
-    const char* hint = sw.running ? "tap: stop" : (e ? "tap: go  3s: reset" : "tap: start");
-    Gfx::textC(hint, SCREEN_CX, 202, 1, th.muted);
+
+    if (sw.lapCount > 0) {
+        uint32_t ls = sw.lastLapMs / 1000;
+        char lapBuf[28];
+        snprintf(lapBuf, sizeof(lapBuf), "LAP %u  %02lu:%02lu.%02lu",
+                 sw.lapCount,
+                 static_cast<unsigned long>(ls / 60),
+                 static_cast<unsigned long>(ls % 60),
+                 static_cast<unsigned long>((sw.lastLapMs / 10) % 100));
+        Gfx::textC(lapBuf, SCREEN_CX, 186, 1, th.green);
+    }
+
+    const char* hint = sw.running ? "tap: stop  2x: lap" : (e ? "tap: go  3s: reset" : "tap: start");
+    Gfx::textC(hint, SCREEN_CX, 204, 1, th.muted);
 }
 
-// ---------- Box Breathing (4-4-4-4) ----------
+// ---------- Multi-Protocol Breathing Pacer ----------
 
-void drawBreatheScreen(const BreatheState& br, uint32_t nowMs, const ColorTheme& th) {
+void drawBreatheScreen(const BreatheState& br, BreatheProtocol proto, uint32_t nowMs, const ColorTheme& th) {
+    Gfx::tf.reset();
     uint32_t elapsed = br.running ? (nowMs - br.startMs) : br.pauseElapsedMs;
-    BreatheFrame bf = computeBoxBreath(elapsed, BREATHE_PHASE_SEC);
+    BreatheFrame bf = computeBreathFrame(elapsed, proto);
 
     uint16_t c = (bf.phase == 0) ? th.accent :
                  (bf.phase == 1) ? th.gold :
                  (bf.phase == 2) ? th.green : th.muted;
 
-    Gfx::ring(0, 360, 119, 113, th.track);
-    Gfx::ring(270, 270 + 360.0f * bf.progress, 119, 113, c);
+    Gfx::bezelProgress(bf.progress, 119, 113, c, th.track);
 
-    // Expanding/contracting serene halo circles
-    int outerR = static_cast<int>(30.0f + 44.0f * bf.radiusScale);
-    int innerR = static_cast<int>(outerR * 0.68f);
-    Gfx::canvas()->fillCircle(SCREEN_CX, SCREEN_CY - 4, outerR, lerp565(th.bg, c, 0.25f));
-    Gfx::canvas()->fillCircle(SCREEN_CX, SCREEN_CY - 4, innerR, lerp565(th.bg, c, 0.50f));
+    // Serene layered breathing halo synced cleanly to cosine wave
+    int outerR = static_cast<int>(28.0f + 46.0f * bf.radiusScale);
+    int midR   = static_cast<int>(outerR * 0.76f);
+    int innerR = static_cast<int>(outerR * 0.52f);
+    Gfx::canvas()->fillCircle(SCREEN_CX, SCREEN_CY - 4, outerR, lerp565Int(th.bg, c, 52));
+    Gfx::canvas()->fillCircle(SCREEN_CX, SCREEN_CY - 4, midR,   lerp565Int(th.bg, c, 108));
+    Gfx::canvas()->fillCircle(SCREEN_CX, SCREEN_CY - 4, innerR, lerp565Int(th.bg, c, 165));
     Gfx::canvas()->drawCircle(SCREEN_CX, SCREEN_CY - 4, outerR, c);
 
-    int secLeft = BREATHE_PHASE_SEC - static_cast<int>(bf.progress * BREATHE_PHASE_SEC);
+    int secLeft = bf.phaseSec - static_cast<int>(bf.progress * bf.phaseSec);
     if (secLeft < 1) secLeft = 1;
     if (secLeft > 99) secLeft = 99;
     char cnt[12];
     snprintf(cnt, sizeof(cnt), "%d", secLeft);
-    Gfx::textC(br.running ? bf.label : "PAUSED", SCREEN_CX, 44, 2, c);
+    Gfx::textC(br.running ? bf.label : "PAUSED", SCREEN_CX, 38, 2, c);
     Gfx::textC(cnt, SCREEN_CX, SCREEN_CY - 4, 3, th.highlight);
 
-    char cyc[20];
-    snprintf(cyc, sizeof(cyc), "CYCLE %u", bf.cycle + 1);
-    Gfx::textC(cyc, SCREEN_CX, 190, 1, th.muted);
-    Gfx::textC("tap: pause  3s: reset", SCREEN_CX, 206, 1, th.muted);
+    char cyc[28];
+    snprintf(cyc, sizeof(cyc), "%s  #%u", bf.protoName, bf.cycle + 1);
+    Gfx::textC(cyc, SCREEN_CX, 188, 1, th.ink);
+    Gfx::textC("tap: pause  2x: mode", SCREEN_CX, 204, 1, th.muted);
 }

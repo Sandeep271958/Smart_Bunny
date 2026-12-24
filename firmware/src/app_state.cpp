@@ -53,7 +53,13 @@ void AppStateStore::load() {
 
     cfg.auraEnabled = p.getBool("auraEn", cfg.auraEnabled);
     cfg.auraAutoPomodoro = p.getBool("auraPomo", cfg.auraAutoPomodoro);
+    cfg.auraMirrorTheme = p.getBool("auraMir", cfg.auraMirrorTheme);
     if (p.isKey("auraH")) { s = p.getString("auraH", DEFAULT_AURA_HOST); copyStr(cfg.auraHost, sizeof(cfg.auraHost), s.c_str()); }
+    if (p.isKey("auraIp")) { s = p.getString("auraIp", ""); copyStr(cfg.auraLastIp, sizeof(cfg.auraLastIp), s.c_str()); }
+
+    cfg.touchEnabled = p.getBool("tchEn", DEFAULT_TOUCH_ENABLED);
+    cfg.touchPin = p.getUChar("tchPin", DEFAULT_TOUCH_PIN);
+    cfg.touchActiveHigh = p.getBool("tchHi", DEFAULT_TOUCH_ACTIVE_HIGH);
 
     cfg.themeIndex = p.getUChar("theme", 0) % static_cast<uint8_t>(ThemeId::THEME_COUNT);
     cfg.exprIndex  = p.getUChar("expr", 0) % static_cast<uint8_t>(ExprId::EXPR_COUNT);
@@ -61,16 +67,21 @@ void AppStateStore::load() {
     cfg.clockView  = p.getUChar("cview", 0) % static_cast<uint8_t>(ClockView::VIEW_COUNT);
     cfg.timerOptIdx = p.getUChar("tsel", 1) % NUM_TIMER_OPTIONS;
     cfg.pomoPreset = p.getUChar("ppre", 0) & 1;
+    cfg.breatheProto = p.getUChar("bprot", 0) % static_cast<uint8_t>(BreatheProtocol::PROTO_COUNT);
 
     cfg.nightEnabled   = p.getBool("nEn", true);
     cfg.nightStartHour = p.getUChar("nStart", 23) % 24;
     cfg.nightEndHour   = p.getUChar("nEnd", 7) % 24;
     cfg.hydrateEnabled = p.getBool("hydEn", true);
+    cfg.weatherFx      = p.getBool("wxFx", true);
 
     cfg.lastFocusDateKey   = p.getUInt("fDate", 0);
     cfg.todayFocusCount    = p.getUShort("fToday", 0);
     cfg.streakDays         = p.getUShort("fStrk", 0);
     cfg.totalFocusSessions = p.getUInt("fTot", 0);
+    cfg.totalPets          = p.getUInt("pets", 0);
+    cfg.happiness          = p.getUChar("happy", 75);
+    if (cfg.happiness > 100) cfg.happiness = 100;
     p.end();
 }
 
@@ -112,7 +123,18 @@ void AppStateStore::saveAura() {
     if (!p.begin("sbunny", false)) return;
     p.putBool("auraEn", cfg.auraEnabled);
     p.putBool("auraPomo", cfg.auraAutoPomodoro);
+    p.putBool("auraMir", cfg.auraMirrorTheme);
     p.putString("auraH", cfg.auraHost);
+    p.putString("auraIp", cfg.auraLastIp);
+    p.end();
+}
+
+void AppStateStore::saveTouch() {
+    Preferences p;
+    if (!p.begin("sbunny", false)) return;
+    p.putBool("tchEn", cfg.touchEnabled);
+    p.putUChar("tchPin", cfg.touchPin);
+    p.putBool("tchHi", cfg.touchActiveHigh);
     p.end();
 }
 
@@ -125,6 +147,7 @@ void AppStateStore::saveUi() {
     p.putUChar("cview", cfg.clockView);
     p.putUChar("tsel", cfg.timerOptIdx);
     p.putUChar("ppre", cfg.pomoPreset);
+    p.putUChar("bprot", cfg.breatheProto);
     p.end();
 }
 
@@ -135,6 +158,7 @@ void AppStateStore::saveNight() {
     p.putUChar("nStart", cfg.nightStartHour);
     p.putUChar("nEnd", cfg.nightEndHour);
     p.putBool("hydEn", cfg.hydrateEnabled);
+    p.putBool("wxFx", cfg.weatherFx);
     p.end();
 }
 
@@ -145,6 +169,8 @@ void AppStateStore::saveStats() {
     p.putUShort("fToday", cfg.todayFocusCount);
     p.putUShort("fStrk", cfg.streakDays);
     p.putUInt("fTot", cfg.totalFocusSessions);
+    p.putUInt("pets", cfg.totalPets);
+    p.putUChar("happy", cfg.happiness);
     p.end();
 }
 
@@ -164,6 +190,24 @@ bool AppStateStore::lock(uint32_t timeoutMs) {
 
 void AppStateStore::unlock() {
     if (_mutex) xSemaphoreGive(_mutex);
+}
+
+WeatherState AppStateStore::snapshotWeather() {
+    WeatherState out;
+    if (lock(5)) {
+        out = weather;
+        unlock();
+    }
+    return out;
+}
+
+AuraState AppStateStore::snapshotAura() {
+    AuraState out;
+    if (lock(5)) {
+        out = aura;
+        unlock();
+    }
+    return out;
 }
 
 bool AppStateStore::isNightNow(const struct tm* localTime, bool timeValid) const {

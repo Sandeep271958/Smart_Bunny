@@ -12,8 +12,8 @@ static void formatDateUpper(const struct tm& t, char* buf, size_t n, const char*
     for (char* p = buf; *p; p++) *p = static_cast<char>(toupper(*p));
 }
 
-static void drawTemp(int x, int cy, int size, float tempC, uint16_t c) {
-    char b[8];
+static void drawTempRight(int x, int cy, int size, float tempC, uint16_t c) {
+    char b[10];
     snprintf(b, sizeof(b), "%d", static_cast<int>(lroundf(tempC)));
     auto* cv = Gfx::canvas();
     cv->setTextSize(size);
@@ -37,41 +37,49 @@ static void drawClockStatusLine(bool timeValid, bool wifiConnected, const ColorT
 }
 
 static void drawHand(float deg, float len, float tail, float thk, uint16_t c) {
-    float a = deg * 0.01745329f;
-    float sx = sinf(a), cy = -cosf(a);
+    float sx = fastSinDeg(deg), cy = -fastCosDeg(deg);
     Gfx::thickLine(-sx * tail, -cy * tail, sx * len, cy * len, thk, c);
 }
 
-static void drawTopStatusIcons(const struct tm& t, bool timeValid, const ColorTheme& th) {
-    // Aura sync indicator dot (top-left of inner bezel)
-    if (AppState.cfg.auraEnabled && AppState.aura.online) {
-        uint16_t ac = AppState.aura.hasDeskColor ? AppState.aura.deskColor565 : th.accent;
-        Gfx::canvas()->fillCircle(88, 28, 3, AppState.aura.masterOn ? ac : th.muted);
+static void drawTopStatusIcons(const struct tm& t, bool timeValid, const AuraState& auraSnap, const ColorTheme& th) {
+    if (AppState.cfg.auraEnabled && auraSnap.online) {
+        uint16_t ac = auraSnap.hasDeskColor ? auraSnap.deskColor565 : th.accent;
+        Gfx::canvas()->fillCircle(84, 24, 3, auraSnap.masterOn ? ac : th.muted);
     }
-    // Night mode tiny dot indicator
     if (AppState.isNightNow(&t, timeValid)) {
-        Gfx::canvas()->fillCircle(152, 28, 3, th.accent2);
+        Gfx::canvas()->fillCircle(156, 24, 3, th.accent2);
     }
 }
 
-static void drawDigitalClock(const struct tm& t, bool ok, bool wifiConnected, uint32_t nowMs, const ColorTheme& th) {
+static void drawDigitalClock(
+    const struct tm& t, bool ok, bool wifiConnected,
+    const WeatherState& wx, const AuraState& auraSnap,
+    uint32_t nowMs, const ColorTheme& th
+) {
+    uint16_t ringC = (AppState.cfg.auraEnabled && auraSnap.online && auraSnap.masterOn && auraSnap.hasDeskColor)
+        ? auraSnap.deskColor565 : th.accent;
     Gfx::ring(0, 360, 119, 114, th.track);
     if (ok) {
-        Gfx::ring(270, 270 + 6.0f * (t.tm_sec + 1), 119, 114, th.accent);
+        Gfx::ring(270, 270 + 6.0f * (t.tm_sec + 1), 119, 114, ringC);
     }
-    drawTopStatusIcons(t, ok, th);
+    drawTopStatusIcons(t, ok, auraSnap, th);
 
     int h = -1, m = -1;
     if (ok) {
         h = AppState.cfg.clock24h ? t.tm_hour : ((t.tm_hour + 11) % 12 + 1);
         m = t.tm_min;
     }
-    bool colonOn = ((nowMs / 500) % 2 == 0) || !ok;
-    Gfx::digits4(h, m, SCREEN_CX, 84, 34, 62, 9, th.ink, colonOn, !AppState.cfg.clock24h);
+    // Silky pulsing colon instead of harsh binary blink!
+    float pulse = 0.5f + 0.5f * fastSin(static_cast<float>(nowMs) * 0.006283f);
+    uint16_t colonC = ok ? lerp565Int(th.bg, th.accent, static_cast<uint8_t>(65 + pulse * 190)) : th.ink;
+    Gfx::digits4(h, m, SCREEN_CX, 84, 34, 62, 9, th.ink, true, !AppState.cfg.clock24h, colonC, true);
 
-    if (AppState.weather.valid) {
-        Gfx::weatherIcon(-22, -62, 22, AppState.weather.wmoCode, AppState.weather.isDay, th);
-        drawTemp(122, 56, 3, AppState.weather.tempC, th.accent2);
+    if (wx.valid) {
+        // Smart offset so negative/3-digit temps never collide with the weather icon
+        int tempInt = static_cast<int>(lroundf(wx.tempC));
+        int iconShift = (tempInt < -9 || tempInt >= 100) ? -34 : -24;
+        Gfx::weatherIcon(static_cast<float>(iconShift), -62.0f, 21.0f, wx.wmoCode, wx.isDay, th);
+        drawTempRight(SCREEN_CX + iconShift + 26, 56, 3, wx.tempC, th.accent2);
     }
 
     if (ok) {
@@ -79,30 +87,49 @@ static void drawDigitalClock(const struct tm& t, bool ok, bool wifiConnected, ui
         formatDateUpper(t, dateBuf, sizeof(dateBuf), "%a %d %b");
         Gfx::textC(dateBuf, SCREEN_CX, 166, 2, th.muted);
 
-        char foot[32];
+        char foot[36];
         if (!AppState.cfg.clock24h && AppState.cfg.todayFocusCount > 0) {
             snprintf(foot, sizeof(foot), "%s  F:%u  S:%u",
                      t.tm_hour < 12 ? "AM" : "PM",
                      AppState.cfg.todayFocusCount, AppState.cfg.streakDays);
-            Gfx::textC(foot, SCREEN_CX, 192, 1, th.accent);
+            Gfx::textC(foot, SCREEN_CX, 190, 1, th.accent);
         } else if (!AppState.cfg.clock24h) {
-            Gfx::textC(t.tm_hour < 12 ? "AM" : "PM", SCREEN_CX, 192, 2, th.accent);
+            Gfx::textC(t.tm_hour < 12 ? "AM" : "PM", SCREEN_CX, 190, 2, th.accent);
         } else if (AppState.cfg.todayFocusCount > 0) {
             snprintf(foot, sizeof(foot), "FOCUS %u  STREAK %ud",
                      AppState.cfg.todayFocusCount, AppState.cfg.streakDays);
-            Gfx::textC(foot, SCREEN_CX, 192, 1, th.accent);
+            Gfx::textC(foot, SCREEN_CX, 190, 1, th.accent);
+        } else if (wx.valid && wx.label[0]) {
+            Gfx::textC(wx.label, SCREEN_CX, 190, 1, th.muted);
         }
     }
-    drawClockStatusLine(ok, wifiConnected, th, 206);
+    if (ok && AppState.cfg.auraEnabled && auraSnap.online) {
+        Gfx::textC("2x: room power", SCREEN_CX, 206, 1, th.muted);
+    } else {
+        drawClockStatusLine(ok, wifiConnected, th, 206);
+    }
 }
 
-static void drawAnalogClock(const struct tm& t, bool ok, bool wifiConnected, const ColorTheme& th) {
+static void drawAnalogClock(
+    const struct tm& t, bool ok, bool wifiConnected,
+    const WeatherState& wx, const ColorTheme& th
+) {
+    // Precompute 60 clock dial tick directions once (zero trig in steady-state!)
+    static bool sInit = false;
+    static float sSin[60], sCos[60];
+    if (!sInit) {
+        for (int i = 0; i < 60; i++) {
+            float deg = static_cast<float>(i * 6);
+            sSin[i] = fastSinDeg(deg);
+            sCos[i] = -fastCosDeg(deg);
+        }
+        sInit = true;
+    }
+
     for (int i = 0; i < 60; i++) {
-        float a = i * 6.0f * 0.01745329f;
-        float sx = sinf(a), cy = -cosf(a);
         bool hr = (i % 5 == 0);
         float r0 = hr ? 94.0f : 103.0f;
-        Gfx::thickLine(sx * r0, cy * r0, sx * 109.0f, cy * 109.0f,
+        Gfx::thickLine(sSin[i] * r0, sCos[i] * r0, sSin[i] * 109.0f, sCos[i] * 109.0f,
                        hr ? 4.0f : 1.5f, hr ? th.ink : th.muted);
     }
     Gfx::textC("12", 120, 40, 2, th.ink);
@@ -115,9 +142,9 @@ static void drawAnalogClock(const struct tm& t, bool ok, bool wifiConnected, con
         formatDateUpper(t, d, sizeof(d), "%d %b");
         Gfx::textC(d, SCREEN_CX, 72, 2, th.muted);
     }
-    if (AppState.weather.valid) {
-        Gfx::weatherIcon(-16, 48, 15, AppState.weather.wmoCode, AppState.weather.isDay, th);
-        drawTemp(126, 166, 2, AppState.weather.tempC, th.accent2);
+    if (wx.valid) {
+        Gfx::weatherIcon(-18, 48, 15, wx.wmoCode, wx.isDay, th);
+        drawTempRight(124, 166, 2, wx.tempC, th.accent2);
     }
     if (ok) {
         float sec = static_cast<float>(t.tm_sec);
@@ -126,63 +153,80 @@ static void drawAnalogClock(const struct tm& t, bool ok, bool wifiConnected, con
         drawHand(hr * 30.0f, 48, 8, 7, th.ink);
         drawHand(mn * 6.0f,  80, 10, 5, th.accent);
         drawHand(sec * 6.0f, 92, 16, 2, th.accent2);
-        float a = sec * 6.0f * 0.01745329f;
-        Gfx::canvas()->fillCircle(Gfx::tf.X(sinf(a) * 92), Gfx::tf.Y(-cosf(a) * 92), 3, th.accent2);
+        int tipX, tipY;
+        Gfx::tf.map(sSin[t.tm_sec % 60] * 92.0f, sCos[t.tm_sec % 60] * 92.0f, tipX, tipY);
+        Gfx::canvas()->fillCircle(tipX, tipY, 3, th.accent2);
     }
     Gfx::heart(0, 2, 14, th.nose);
     Gfx::canvas()->fillCircle(Gfx::tf.X(-2.5f), Gfx::tf.Y(-1.5f), 2, th.highlight);
     drawClockStatusLine(ok, wifiConnected, th, 206);
 }
 
-static void drawHybridBunnyClock(const struct tm& t, bool ok, bool wifiConnected, uint32_t nowMs, const EyePhysics& eyes, const ColorTheme& th) {
+static void drawHybridBunnyClock(
+    const struct tm& t, bool ok, bool wifiConnected,
+    const WeatherState& wx, const AuraState& auraSnap,
+    uint32_t nowMs, const EyePhysics& eyes,
+    const ParticleSystem* particles, const ColorTheme& th
+) {
+    uint16_t ringC = (AppState.cfg.auraEnabled && auraSnap.online && auraSnap.masterOn && auraSnap.hasDeskColor)
+        ? auraSnap.deskColor565 : th.accent;
     Gfx::ring(0, 360, 119, 115, th.track);
     if (ok) {
-        Gfx::ring(270, 270 + 6.0f * (t.tm_sec + 1), 119, 115,
-                  (AppState.aura.online && AppState.aura.hasDeskColor) ? AppState.aura.deskColor565 : th.accent);
+        Gfx::ring(270, 270 + 6.0f * (t.tm_sec + 1), 119, 115, ringC);
     }
+
+    // Subtle weather/ambient particles softly drifting behind the hybrid bunny clock
+    if (particles) {
+        float tSec = static_cast<float>(nowMs) * 0.001f;
+        for (int i = 0; i < ParticleSystem::MAX_PARTICLES; i++) {
+            const Particle& p = particles->at(i);
+            if (p.active && !p.foreground) Gfx::particle(p, th, tSec);
+        }
+    }
+
     int h = -1, m = -1;
     if (ok) {
         h = AppState.cfg.clock24h ? t.tm_hour : ((t.tm_hour + 11) % 12 + 1);
         m = t.tm_min;
     }
-    bool colonOn = ((nowMs / 500) % 2 == 0) || !ok;
-    Gfx::digits4(h, m, SCREEN_CX, 56, 28, 48, 7, th.ink, colonOn, !AppState.cfg.clock24h);
+    float pulse = 0.5f + 0.5f * fastSin(static_cast<float>(nowMs) * 0.006283f);
+    uint16_t colonC = ok ? lerp565Int(th.bg, th.accent, static_cast<uint8_t>(65 + pulse * 190)) : th.ink;
+    Gfx::digits4(h, m, SCREEN_CX, 56, 28, 48, 7, th.ink, true, !AppState.cfg.clock24h, colonC, true);
 
     if (ok) {
         char d[20];
         formatDateUpper(t, d, sizeof(d), "%a %d %b");
-        if (AppState.weather.valid) {
-            char line[32];
-            snprintf(line, sizeof(line), "%s  %dC", d, static_cast<int>(lroundf(AppState.weather.tempC)));
+        if (wx.valid) {
+            char line[40];
+            snprintf(line, sizeof(line), "%s  %dC %s",
+                     d, static_cast<int>(lroundf(wx.tempC)),
+                     wx.label[0] ? wx.label : "");
             Gfx::textC(line, SCREEN_CX, 122, 1, th.accent2);
         } else {
             Gfx::textC(d, SCREEN_CX, 122, 1, th.muted);
         }
     }
-    // Cute reactive physics eyes peeking below the clock!
     drawMiniEyes(SCREEN_CX, 162, nowMs / 1000.0f, eyes, th);
     drawClockStatusLine(ok, wifiConnected, th, 206);
 }
 
 void drawClockScreen(
     uint32_t nowMs, const struct tm& t, bool timeValid,
-    bool wifiConnected, const EyePhysics& eyes, const ColorTheme& th
+    bool wifiConnected, const WeatherState& wx, const AuraState& auraSnap,
+    const EyePhysics& eyes, const ParticleSystem* particles, const ColorTheme& th
 ) {
-    Gfx::tf.scale = 1.0f;
-    Gfx::tf.cx = SCREEN_CX;
-    Gfx::tf.cy = SCREEN_CY;
-
+    Gfx::tf.reset();
     auto view = static_cast<ClockView>(AppState.cfg.clockView % static_cast<uint8_t>(ClockView::VIEW_COUNT));
     switch (view) {
         case ClockView::ANALOG_FACE:
-            drawAnalogClock(t, timeValid, wifiConnected, th);
+            drawAnalogClock(t, timeValid, wifiConnected, wx, th);
             break;
         case ClockView::HYBRID_FACE:
-            drawHybridBunnyClock(t, timeValid, wifiConnected, nowMs, eyes, th);
+            drawHybridBunnyClock(t, timeValid, wifiConnected, wx, auraSnap, nowMs, eyes, particles, th);
             break;
         case ClockView::DIGITAL_FACE:
         default:
-            drawDigitalClock(t, timeValid, wifiConnected, nowMs, th);
+            drawDigitalClock(t, timeValid, wifiConnected, wx, auraSnap, nowMs, th);
             break;
     }
 }

@@ -2,10 +2,11 @@
 
 <div align="center">
 
-### Hybrid Bunny-Bot Desk Companion, Focus Instrument & Aura Studio Controller
-**Built for the ESCLabs Bunny Buddy Kit (ESP32-C3 SuperMini + GC9A01 1.28" Round TFT)**
+### Expressive Desk Companion, Focus Instrument & Two-Way Aura Studio Controller
+**ESP32-C3 SuperMini · GC9A01 1.28" Round TFT · Capacitive Touch · Live Room Lighting Sync**
 
-[![Platform](https://img.shields.io/badge/Platform-ESP32--C3%20SuperMini-00f2fe?style=for-the-badge)](https://platformio.org/)
+[![Version](https://img.shields.io/badge/Version-2.1.0-00f2fe?style=for-the-badge)](./firmware/src/config.h)
+[![Platform](https://img.shields.io/badge/Platform-ESP32--C3%20SuperMini-38bdf8?style=for-the-badge)](https://platformio.org/)
 [![Display](https://img.shields.io/badge/Display-GC9A01%20240x240-f59e0b?style=for-the-badge)](https://github.com/moononournation/Arduino_GFX)
 [![Aura Sync](https://img.shields.io/badge/Room%20Sync-The%20Aura%20Studio-ec4899?style=for-the-badge)](https://github.com/Sandeep271958/The_Aura_Studio)
 [![Weather](https://img.shields.io/badge/Weather-Open--Meteo%20(No%20Key)-10b981?style=for-the-badge)](https://open-meteo.com/)
@@ -13,168 +14,245 @@
 
 </div>
 
-**Smart Bunny** takes the physical hardware of the [ESCLabs Bunny Buddy](https://github.com/EDISON-SCIENCE-CORNER/bunnybuddy) kit and fuses it with:
-- **Spring-damper eye physics** & Pomodoro focus workflows from [Golden Retriever ("Barki") / Hopper Desk Robot](https://github.com/Sandeep271958/Golden_retiever)
-- **Obsidian dark studio aesthetics** & **live local Wi-Fi room-lighting sync** from [The Aura Studio](https://github.com/Sandeep271958/The_Aura_Studio)
+**Smart Bunny** is a custom-engineered interactive desk companion built on the **ESP32-C3 SuperMini** and a **GC9A01 1.28" round IPS display**. It combines:
+- A **naturally inspired multi-spring leporine physics engine** (cute, responsive, zero-heap, optimized for RISC-V without a hardware FPU)
+- **Persistent two-way WebSocket synchronization** with **[The Aura Studio](https://github.com/Sandeep271958/The_Aura_Studio)** smart lighting hub (`ws://aura-hub.local/ws`)
+- **Daily productivity tools** (Pomodoro focus cycles with automatic lighting sync, quick countdown timer, lap stopwatch, multi-protocol breathing pacer, and NTP/weather clocks pre-seeded for **Hyderabad — Aparna Zenon**)
+- **Multi-gesture single-button UI** with smooth round-display transitions, live hold-guidance overlays, and optional **behind-the-case capacitive touch petting** (`TTP223` on non-strapping `GPIO 7`)
 
 ---
 
-## Features
-
-- **19 Hybrid Bunny-Bot Expressions** powered by a real-time **Hooke's Law spring-damper physics engine** ($F = -kx - cv$), asymmetric biological blinks (35% rapid close / 65% elastic reopen), micro-tremor, smooth pupil dilation, automatic saccades, and bunny nose twitch:
-  - *Core moods*: `Chill`, `Happy`, `Laugh`, `Love`, `Wink`, `Curious`, `Surprised`, `Starstruck`, `Sleepy`, `Shy`, `Angry`, `Dizzy`, `Suspicious`, `Sad`
-  - *Engineer / desk moods*: `Deep Focus`, `Late Night` (coffee + blinking `>_`), `Caffeine` (jittery wired eyes), `Victory` (confetti celebration)
-  - *ESCLabs tribute*: `Carrot` munching
-- **8 Selectable Color Themes** (persisted in NVS): `OBSIDIAN` *(default)*, `AMBER`, `CYBER`, `PINK`, `LILAC`, `MINT`, `SKY`, `MONO`
-- **3 Clock Views** with NTP sync & live weather (**zero-API-key Open-Meteo** out of the box, optional OpenWeatherMap fallback): `Digital + Weather`, `Analog + Weather`, and `Hybrid Bunny-Clock` (time with peeking reactive eyes)
-- **Pomodoro Focus Instrument**: `25/5` and `50/10` cycles, NVS-persisted **today's session counter & daily streak** (with year & leap-year rollover), and automatic **Aura Studio** lighting sync
-- **Aura Studio Wireless Room Dial**: Cycle room lighting presets right from your desk bunny over local Wi-Fi (`HTTP GET /api/state` + lightweight RFC 6455 `WebSocket /ws` push)
-- **Quick Countdown Timer**: `1 / 3 / 5 / 10 / 15 min` with auto-start ring and celebratory completion overlay
-- **Stopwatch**: Hundredths-of-a-second precision with minute lap arc
-- **Box Breathing Pacer (`4-4-4-4`)**: Smooth cosine-eased halo ring for `INHALE / HOLD / EXHALE / HOLD`
-- **Smart Desk Ergonomics**: Idle-to-Sleepy auto-dimming (5 min), Night Mode backlight dimming window (default `23:00–07:00`), and non-intrusive 45-min Hydration/Stretch nudges (never interrupts an active focus sprint)
-- **Zero-Hardcoded-Secrets Provisioning**: On-demand obsidian SoftAP **Captive Portal** (`Smart-Bunny-Setup`, hold button at boot or type `setup` in Serial) + full 115200-baud Serial CLI
-
----
-
-## Hardware & Wiring (ESCLabs Bunny Buddy Kit)
-
-> For the 3D-printed case STLs (`rabbit_v2.stl`, `rabbit_lid_deep.stl`, etc.) and official illustrated wiring diagram, refer to [EDISON-SCIENCE-CORNER/bunnybuddy](https://github.com/EDISON-SCIENCE-CORNER/bunnybuddy).
-
-### Bill of Materials
-| Part | Notes |
-|---|---|
-| ESP32-C3 SuperMini | 4 MB flash, no PSRAM (LOLIN C3 Mini also works) |
-| GC9A01 1.28" round TFT | 240×240 IPS, SPI |
-| 6×6 mm tactile button | Top-of-head face button (diagonal legs) |
-| TP4056 USB-C charger | Must have protection (`OUT+` / `OUT−` pads) |
-| 3.7 V LiPo cell | Max 5 mm thick (e.g. `503035` or `502030`) |
-| SS12D00 mini slide switch | Power on/off |
-
-### Pin Mapping
-| From | ESP32-C3 SuperMini | Notes |
-|---|---|---|
-| Display `VCC` | `3V3` | |
-| Display `GND` | `GND` | |
-| Display `SCL` | `GPIO 4` | Hardware SPI SCK |
-| Display `SDA` | `GPIO 6` | Hardware SPI MOSI |
-| Display `RES` | `GPIO 1` | Reset |
-| Display `DC` | `GPIO 5` | Data/Command |
-| Display `CS` | `GPIO 10` | Chip Select |
-| Display `BLK` | `GPIO 3` | PWM backlight |
-| Face button (leg 1) | `GPIO 0` | Internal pull-up, active LOW |
-| Face button (diagonal leg) | `GND` | |
-| On-board `BOOT` button | `GPIO 9` | Acts as secondary button |
-| LiPo `+` / `−` | TP4056 `B+` / `B−` | |
-| TP4056 `OUT+` | Slide switch middle → side pin → `5V` | |
-| TP4056 `OUT−` | `GND` | |
-
-```text
-   GC9A01 1.28" TFT         ESP32-C3 SuperMini         Power / Input
-  +------------------+      +-----------------+      +-----------------+
-  | VCC              |----->| 3V3             |      | 6x6 Head Button |
-  | GND              |----->| GND             |<-----| leg1: GPIO 0    |
-  | SCL (SCK)        |----->| GPIO 4          |      | leg2: GND       |
-  | SDA (MOSI)       |----->| GPIO 6          |      +-----------------+
-  | RES (RST)        |----->| GPIO 1          |      | TP4056 + LiPo   |
-  | DC               |----->| GPIO 5          |      | OUT+ -> SW -> 5V|
-  | CS               |----->| GPIO 10         |      | OUT- -> GND     |
-  | BLK (Backlight)  |----->| GPIO 3 (PWM)    |      +-----------------+
-  +------------------+      +-----------------+
-```
-
-> **Safety Warning:** Slide the Bunny **OFF** before plugging a USB cable into the ESP32-C3 for flashing or Serial Monitor so computer 5 V and battery power never collide. Charge the battery via the TP4056 USB-C port.
-
----
-
-## Single-Button Controls
-
-Hold the button **~0.65 s** and release to cycle modes (a cyan progress arc fills around the bezel; holding past 0.65 s draws a white ring up to **3 s** for secondary actions):
-
-**`FACES → CLOCK → FOCUS → AURA → TIMER → STOPWATCH → BREATHE → THEME → FACES`**
-
-| Mode | Tap | Hold 3 s |
-|---|---|---|
-| `FACES` | Next expression (shows name pill) | Toggle auto-cycle ON/OFF |
-| `CLOCK` | Cycle `Digital` → `Analog` → `Hybrid` | Toggle 12 h ↔ 24 h |
-| `FOCUS` | Start / pause Pomodoro | Switch `25/5` ↔ `50/10` (idle) or reset (running) |
-| `AURA` | Cycle & push Aura Studio room scene | Toggle Aura Sync ON/OFF |
-| `TIMER` (set) | Cycle `1 / 3 / 5 / 10 / 15 min` (auto-starts in 3 s) | — |
-| `TIMER` (run) | Pause / resume | Hold 0.65 s cancels back to timer set |
-| `STOPWATCH` | Start / stop | Reset to zero (while stopped) |
-| `BREATHE` | Pause / resume box breathing | Reset cycle |
-| `THEME` | Next color theme | Toggle Night Mode auto-dimming |
-
-> **Boot into Setup Portal:** Hold the button while sliding the power switch ON to broadcast **`Smart-Bunny-Setup`** and open `http://192.168.4.1` on your phone or laptop.
-
----
-
-## The Aura Studio Integration
+## System Architecture
 
 ```mermaid
 flowchart LR
-    B["Smart Bunny (ESP32-C3)"] -- "GET /api/state (4s poll)" --> A["aura-hub.local (The Aura Studio)"]
-    B -- "WS /ws JSON scene push" --> A
-    A -- "UDP 38899" --> W["Dual Philips WiZ Bulbs"]
-    A -- "FastLED 60 FPS" --> S["WS2812B Desk Strip"]
-```
+    subgraph Bunny["Smart Bunny (ESP32-C3 SuperMini)"]
+        PHY["Organic Bunny Physics<br/>+ 24-Slot Particle Pool"]
+        UI["GC9A01 240x236 Canvas<br/>13 Themes · 24 Moods"]
+        IN["Tactile Button (GPIO 0)<br/>+ Touch Pad (GPIO 7)"]
+        NET["FreeRTOS Net Task<br/>WS Client + HTTP Fallback"]
+        NVS["NVS Flash (sbunny)<br/>Stats · Cached IP · Prefs"]
+    end
 
-- **Live Halo Sync:** When Aura Studio is online, Smart Bunny's ambient halo ring and forehead pips subtly mirror your room's active desk color.
-- **Pomodoro Chronobiology Sync:**
-  - Starting a **Focus Sprint** pushes `deep-focus` (`#00f2fe` solid desk bias at 95%, 4500K corners at 25%, contrast `+35`).
-  - Completing a sprint celebrates and blooms into `warm-minimal` (`2400K` golden amber restorative break wash).
-- **Scene Dial (`AURA` mode):** Push `deep-focus`, `warm-minimal`, `cyberpunk`, `aurora`, `sunset`, `cinema`, `zen-sanctuary`, `ocean-abyss`, or `off` directly from the bunny!
-- **Graceful Offline Fallback:** If the hub is powered down or unreachable, Smart Bunny uses exponential backoff and keeps every local feature responsive with zero freezes.
+    IN --> PHY
+    PHY --> UI
+    NET <-->|"Mutex Snapshots"| UI
+    NET <-->|"Persistent WS /ws<br/>(+ HTTP /api/state fallback)"| HUB["The Aura Studio Hub<br/>(aura-hub.local)"]
+    HUB -->|"UDP 38899"| WIZ["Dual Philips WiZ Bulbs"]
+    HUB -->|"FastLED 60 FPS"| STRIP["WS2812B Desk Strip"]
+    NET -->|"HTTP (No Key)"| WX["Open-Meteo Weather<br/>(Hyderabad Default)"]
+    NET --- NVS
+```
 
 ---
 
-## Build, Flash & Configure
+## Key Features
 
-### 1. Optional Compile-Time Defaults
-Copy [firmware/src/secrets.example.h](./firmware/src/secrets.example.h) to `firmware/src/secrets.h` (gitignored) and fill in your defaults, **or** skip this step and configure wirelessly via the captive portal / Serial CLI.
+### 1. Organic Bunny Physics & 24 Expressive Moods
+Powered by a deterministic, zero-heap multi-spring physics engine (`F = -kx - cv`) with per-mood profiles (`MoodPhysicsProfile`), 130-byte quarter-wave Q15 sine/cosine LUT (`maxErr = 0.0112`), and layered jewel irises:
+- **Volume-preserving squash-and-stretch** (`scaleX ≈ 1 / √scaleY`), vertical hop/breath float, and innocent **head tilt / roll**
+- **Natural rabbit biology**: triple-burst nose sniffs with nostril flare, asymmetric blinks (35% rapid close / 65% elastic reopen), double-blinks & slow affectionate purr-blinks, blink-on-large-saccade, **ambient-light pupil reflex** (pupils widen when room lights dim or turn off), autonomous stretch yawns, and **blink-morph expression transitions**
+- **Secondary motion**: spring-lagged quadratic-bezier whiskers, forehead crown status gem, soft dual-layer cheek blush with delicate blush lines, glossy sniffing heart nose, and cute tiny bunny front teeth on `HAPPY`, `LAUGH`, and `CARROT`
+- **Zero-heap 24-slot particle system**: live weather FX (rain streaks, snow, night fireflies, clear-day sun motes) plus reaction bursts (hearts, sparkles, confetti, carrot crumbs, music notes)
 
-### 2. Build & Upload (PlatformIO)
+| Indices | Category | Expressions |
+|---|---|---|
+| `0–13` | Core Moods | `CHILL`, `HAPPY`, `LAUGH`, `LOVE`, `WINK`, `CURIOUS`, `SURPRISED`, `STARSTRUCK`, `SLEEPY`, `SHY`, `ANGRY`, `DIZZY`, `SUSPICIOUS`, `SAD` |
+| `14–18` | Desk & Tribute | `DEEP FOCUS`, `LATE NIGHT` (coffee + blinking `>_`), `CAFFEINE`, `VICTORY` (confetti), `CARROT` |
+| `19–23` | Natural & Reactive | `YAWN`, `BOOP!` (cross-eyed nose boop), `COZY`, `RAINY`, `VIBING` (music equalizer + floating notes) |
+
+### 2. 13 Curated Color Themes & Aura Mirror
+All 13 themes are persisted in NVS, verified for **`>= 5:1` ink-to-background contrast**, transition smoothly via a **340 ms RGB565 cross-fade**, and support optional **Aura Mirror** live tinting from your room's desk/bulb colors:
+
+| Index | Name | Style | Palette Character |
+|---|---|---|---|
+| `0` | `OBSIDIAN` *(default)* | Dark | Matte `#07090e` + electric cyan & warm amber |
+| `1` | `AMBER` | Dark | Espresso study desk + 2400K tungsten glow |
+| `2` | `CYBER` | Dark | Synthwave neon magenta + electric cyan |
+| `3` | `PINK` | Pastel | Soft rose pink + crisp dark ink |
+| `4` | `LILAC` | Pastel | Dreamy soft lavender |
+| `5` | `MINT` | Pastel | Fresh mint green |
+| `6` | `SKY` | Pastel | Crisp sky blue |
+| `7` | `MONO` | Dark | High-contrast OLED black & white |
+| `8` | `AURORA` | Dark | Deep pine + northern emerald & violet |
+| `9` | `SAKURA` | Dark | Velvet plum + Kyoto cherry blossom |
+| `10` | `OCEAN` | Dark | Abyssal navy + bioluminescent teal |
+| `11` | `SUNSET` | Dark | Dusk wine + coral & apricot |
+| `12` | `MATCHA` | Dark | Dark forest sage + creamy matcha & oat |
+
+### 3. Seamless Two-Way **The Aura Studio** Integration (`WS LIVE`)
+Smart Bunny maintains a **persistent, bidirectional RFC 6455 WebSocket connection** to `ws://aura-hub.local/ws` with zero manual babysitting:
+- **Automatic Discovery & Caching**: Resolves direct IPv4 → cached mDNS (`aura-hub.local`) → NVS-persisted `auraLastIp` (automatically updated from `payload.network.hubIp` on every state packet for instant reconnects on flaky routers).
+- **Real-Time Two-Way Sync**: Changes made on your phone or laptop web dashboard push to Smart Bunny immediately; bunny controls send over the already-open socket (and remain safely queued across brief reconnects).
+- **Resilient Protocol Stack**: Handles 7-bit & 16-bit extended frames (`<= 2048` B), fragmented text reassembly with interleaved `Ping`, automatic masked `Pong` replies, malformed/oversized frame rejection, app-layer `{"type":"getState"}` keepalive (20 s / 8 s timeout), exponential reconnect backoff (`1.5 s → 30 s`), and graceful **HTTP `GET /api/state` fallback**.
+- **All 21 Room Presets** (matching `The_Aura_Studio/dashboard/app.js` verbatim, with **independent `wizLeft` & `wizRight` RGB/CCT/Kelvin payloads**):
+  `deep-focus`, `warm-minimal`, `cyberpunk`, `aurora`, `sunset`, `cinema`, `zen-sanctuary`, `grand-welcome`, `bio-spa`, `ocean-abyss`, `nordic-twilight`, `ember-candle`, `tokyo-dusk`, `emerald-rainforest`, `maldives-biolum`, `solaris-golden`, `supernova-core`, `deep-nebula`, `synthwave-80s`, `rainy-lofi`, and `off`.
+- **4 Interactive Lighting Pages** inside `AURA` mode:
+  1. **`SCENES`**: Miniature top-down room layout (Left WiZ bulb orb + WS2812B Desk Strip gradient bar + Right WiZ bulb orb), scene pill, effect/brightness/index arc, and `WS LIVE` / `HTTP SYNC` / `HUB OFFLINE` badge.
+  2. **`BRIGHTNESS`**: Radial master dimmer gauge (`10–100%`, `+15%` per tap with instant optimistic feedback).
+  3. **`BALANCE`**: Bipolar corner-bulb vs. desk-strip contrast meter (`-50..+50`).
+  4. **`LIVE ROOM`**: Full live telemetry — Master power/bri/contrast, Desk strip effect/brightness/4-stop gradient bar, Left/Right WiZ color & Kelvin/brightness, Hub FPS, and sync age.
+- **Reactive Room Personality**: Turning room lights off triggers a cozy yawn and wider dilated pupils; turning them on triggers an eager hop and sparkles.
+
+### 4. Clocks, Productivity & Round-Display UX
+- **3 Clock Views** (NTP sync, smooth pulsing colon, live weather — default **Hyderabad / Aparna Zenon, `17.4102° N, 78.3586° E`** via zero-key Open-Meteo, optional OpenWeatherMap override): `Digital + Weather`, `Analog` (precomputed 60-tick dial), and `Hybrid Bunny-Clock` (time with peeking reactive eyes).
+- **Pomodoro Focus Instrument**: `25/5` and `50/10` cycles, double-tap phase skip, confetti completion burst, NVS-persisted **today's session count & daily streak** (year & leap-year rollover safe), and automatic `deep-focus` / `warm-minimal` Aura Studio lighting sync.
+- **Quick Countdown Timer**: `1 / 3 / 5 / 10 / 15 min` with smooth green→gold→coral ring and instant double-tap start.
+- **Stopwatch**: Hundredths-of-a-second precision, minute arc, and double-tap Lap split recording.
+- **Multi-Protocol Breathing Pacer**: `BOX 4-4-4-4`, `RELAX 4-7-8`, and `COHERENT 5-5` with layered cosine-eased halo rings.
+- **Round-Display Transitions & Guidance**: Zero-extra-RAM radial iris sweep + spring slide-in between pages, curved 8-segment top-bezel breadcrumb arc, and live hold-preview pills (`NEXT: CLOCK`, `3s: ROOM POWER`, etc.) so no button combos need to be memorized.
+- **Smart Desk Ergonomics**: Perceptual gamma-curved smooth backlight fading, idle-to-Sleepy dimming (5 min), Night Mode window (default `23:00–07:00`), non-intrusive 45-min Hydration/Stretch nudges (paused during focus sprints and night mode), and **49.7-day `uint32_t millis()` rollover safety** throughout.
+
+---
+
+## Hardware & Wiring
+
+### Bill of Materials
+| Part | Specification / Notes |
+|---|---|
+| MCU | ESP32-C3 SuperMini (4 MB flash, no PSRAM) |
+| Display | GC9A01 1.28" round IPS TFT (240×240, SPI) |
+| Tactile Button | 6×6 mm momentary button (mounted at top of head) |
+| Optional Touch Sensor | `TTP223` capacitive touch module (mounts flat behind 2–3 mm PLA wall) |
+| Charger & Power | TP4056 USB-C protected module + 3.7 V LiPo (≤ 5 mm thick) + SS12D00 slide switch |
+
+### Pin Mapping
+| Peripheral | Pin | ESP32-C3 SuperMini | Notes |
+|---|---|---|---|
+| GC9A01 TFT | `VCC` / `GND` | `3V3` / `GND` | |
+| GC9A01 TFT | `SCL` / `SDA` | `GPIO 4` / `GPIO 6` | Hardware SPI SCK / MOSI |
+| GC9A01 TFT | `RES` / `DC` / `CS` | `GPIO 1` / `GPIO 5` / `GPIO 10` | Reset / Data-Cmd / Chip Select |
+| GC9A01 TFT | `BLK` | `GPIO 3` | Gamma-curved PWM backlight |
+| Head Button | Leg 1 / Leg 2 | `GPIO 0` / `GND` | Internal pull-up, active LOW |
+| On-board `BOOT` | Built-in | `GPIO 9` | Secondary redundant button |
+| Optional `TTP223` Touch | `SIG` / `VCC` / `GND` | **`GPIO 7`** / `3V3` / `GND` | **Non-strapping pin** (safe on boot). Enable via `touch on` or setup portal. |
+| Power | TP4056 `OUT+` / `OUT−` | Switch → `5V` / `GND` | LiPo connects to `B+` / `B−` |
+
+```text
+   GC9A01 1.28" TFT         ESP32-C3 SuperMini         Controls & Power
+  +------------------+      +-----------------+      +--------------------+
+  | VCC              |----->| 3V3             |      | 6x6 Head Button    |
+  | GND              |----->| GND             |<-----| GPIO 0 <-> GND     |
+  | SCL (SCK)        |----->| GPIO 4          |      +--------------------+
+  | SDA (MOSI)       |----->| GPIO 6          |      | Optional TTP223    |
+  | RES (RST)        |----->| GPIO 1          |<-----| SIG: GPIO 7        |
+  | DC               |----->| GPIO 5          |      | VCC: 3V3, GND: GND |
+  | CS               |----->| GPIO 10         |      +--------------------+
+  | BLK (Backlight)  |----->| GPIO 3 (PWM)    |      | TP4056 + LiPo      |
+  +------------------+      +-----------------+      | OUT+ -> SW -> 5V   |
+                                                     | OUT- -> GND        |
+                                                     +--------------------+
+```
+
+> **Safety Warning:** Slide the power switch **OFF** before connecting USB to the ESP32-C3 for flashing or Serial monitoring so USB 5 V and battery power never collide. Charge the battery via the TP4056 USB-C port.
+
+---
+
+## Controls
+
+### Tactile Head Button (`GPIO 0`, redundant `GPIO 9`)
+Pressing down triggers instant elastic squish anticipation. Hold **~0.65 s** (cyan arc + `NEXT:` pill) and release to cycle modes; hold to **3 s** (white arc + `3s:` pill) for secondary actions:
+
+**`FACES → CLOCK → FOCUS → AURA → TIMER → STOPWATCH → BREATHE → THEME → FACES`**
+
+| Mode | Tap | Double-Tap | Hold 3 s |
+|---|---|---|---|
+| `FACES` | Next expression (blink-morph) | Pet / Boop (combo 3× → `LOVE`) | Toggle auto-cycle |
+| `CLOCK` | `Digital` → `Analog` → `Hybrid` | Toggle Aura Room Power | Toggle `12h` ↔ `24h` |
+| `FOCUS` | Start / pause Pomodoro | Skip phase (`FOCUS` ↔ `BREAK`) | Switch `25/5` ↔ `50/10` (idle) / reset |
+| `AURA` | Next scene / `+15%` bri / step balance / mirror | Cycle `SCENES → BRIGHT → BALANCE → LIVE ROOM` | Room Power (or Sync in `LIVE ROOM`) |
+| `TIMER` (set) | Cycle `1 / 3 / 5 / 10 / 15 min` | Start immediately | — |
+| `TIMER` (run) | Pause / resume | — | Hold 0.65 s cancels to set |
+| `STOPWATCH` | Start / stop | Record Lap split | Reset (while stopped) |
+| `BREATHE` | Pause / resume | Cycle `BOX 4-4-4-4` / `4-7-8` / `5-5` | Reset cycle |
+| `THEME` | Next theme (cross-fade) | Toggle Aura Mirror Theme | Toggle Night Mode |
+
+### Optional Behind-the-Case Touch Sensor (`GPIO 7`)
+Disabled by default until wired so unconnected boards never trigger phantom inputs. Enable via `touch on` in Serial CLI or in the captive setup portal:
+
+| Gesture | `FACES` | `CLOCK` | `FOCUS` | `AURA` |
+|---|---|---|---|---|
+| **Single Pat** | Pet / Boop | Peek weather & Aura status pill | Cheerful sparkle *(never pauses sprint)* | Magic-lamp Room Power ON/OFF |
+| **Double Pat** | `LOVE` heart shower | Toggle Room Power | Cheerful sparkle | Toggle Room Power |
+| **Triple Pat** | `LAUGH` giggle hop + confetti | — | — | — |
+| **Hold (Cuddle)** | Closed eyes, blush, purr halo & rising hearts | Cozy purr feedback | — | — |
+| **Long Hold (2.8 s)** | Tuck into cozy `SLEEPY` nap | Open `BREATHE` pacer | — | Toggle Room Power |
+
+*(Includes a 15-second stuck-sensor watchdog that safely mutes continuous accidental contact until released.)*
+
+---
+
+## Provisioning & Serial CLI
+
+### Wireless Setup Portal (`Smart-Bunny-Setup`)
+Hold the head button while powering ON (or send `setup` over Serial at `115200` baud) to launch the obsidian SoftAP captive portal at `http://192.168.4.1`:
+- Built-in **2.4 GHz Wi-Fi scanner**
+- Pre-filled City (`Hyderabad`), POSIX Timezone (`IST-5:30`), and Aura Studio hub host (`aura-hub.local`)
+- Toggles for Aura two-way sync, Aura Mirror themes, ambient weather particles, behind-case touch sensor (`GPIO 7`), and 24-hour clock
+- Zero runtime DRAM overhead (runs strictly in setup mode, then reboots cleanly)
+
+### Optional Compile-Time Defaults
+Copy [firmware/src/secrets.example.h](./firmware/src/secrets.example.h) to `firmware/src/secrets.h` (gitignored) to bake in defaults at compile time. **No real Wi-Fi credentials or API keys are committed to this repository.**
+
+### Serial CLI Reference (`115200 baud`)
+| Command | Description |
+|---|---|
+| `help` / `status` / `stats` | List commands / print heap, WiFi, weather, bond, touch & live Aura telemetry |
+| `0..23` or `face <0..23>` | Jump directly to an expression (pauses auto-cycle) |
+| `pet` / `boop` / `yawn` | Trigger interactive bunny reactions |
+| `mode <faces\|clock\|focus\|aura\|timer\|stopwatch\|breathe\|theme>` | Jump directly to a mode |
+| `theme <0..12>` / `mirror <on\|off>` | Switch color theme / toggle live Aura Studio theme mirroring |
+| `touch <on\|off\|high\|low\|pin N>` | Configure optional capacitive touch sensor polarity & GPIO |
+| `wxfx <on\|off>` / `hydrate <on\|off>` | Toggle weather ambient particles / 45-min hydration nudges |
+| `breathe <box\|478\|coherent>` | Select breathing protocol and enter `BREATHE` mode |
+| `wifi <ssid> <pass>` | Save Wi-Fi credentials to NVS and reconnect |
+| `city <name>` / `latlon <lat> <lon> [label]` | Set Open-Meteo location |
+| `tz <posix_tz>` / `24h <on\|off>` | Configure timezone & clock format |
+| `owm <api_key> <city,cc>` / `owm off` | Optional OpenWeatherMap override |
+| `night <start> <end> <on\|off>` | Configure Night Mode dimming window |
+| `aura <host\|on\|off\|pomo_on\|pomo_off\|list\|status>` | Configure & inspect Aura Studio sync |
+| `aura power <on\|off\|toggle>` / `aura desk <on\|off>` | Control room master power or WS2812B desk strip |
+| `aura bri <0..100>` / `aura contrast <-50..50>` | Adjust room brightness or desk-vs-corner balance |
+| `scene <preset_id>` | Push any of the 21 Aura Studio scenes immediately |
+| `setup` / `reset` | Launch captive portal / factory-reset NVS configuration |
+
+---
+
+## Build & Automated Verification
+
+### 1. Host Simulation Test Suite (18 Suites — No Hardware Needed)
+```bash
+cd firmware
+g++ -std=c++17 -Wall -Wextra -Werror -Isrc \
+    test/sim_test.cpp src/animation/eye_physics.cpp src/animation/particles.cpp src/animation/themes.cpp \
+    -o test/sim_test && ./test/sim_test
+```
+Verifies: 256-entry Q15 LUT trig accuracy, spring-damper convergence, large-dt sub-stepping & volume conservation, asymmetric blink/sniff/yawn envelopes, ambient-light pupil reflex, blink-morph transitions, pet combos & boop cross-eye, zero-heap particle pool overflow, `ButtonFsm` multi-gestures, `TouchFsm` (active-HIGH/LOW, triple-tap, cuddle, stuck watchdog), 13-theme `>= 5:1` contrast / cross-fade / Aura Mirror, gamma PWM, night-mode midnight wrap & circadian periods, leap-year focus streak rollover, 3 breathing protocols, Base64 + asymmetric Aura Studio JSON, **`WsFrameDecoder` (7/16-bit, fragmented + interleaved Ping, error/oversized rejection) & backoff**, **49.7-day `millis()` rollover**, `PageTransition` & 8-mode cycle guidance, **round `240×240` safe-zone geometry**, and WMO/Kelvin helpers.
+
+### 2. Live Localhost Mock **Aura Studio** Two-Way WebSocket E2E Test
+```bash
+cd firmware
+python3 test/mock_aura_e2e.py
+```
+Compiles a real C++ POSIX TCP client using `src/net/ws_protocol.h` and `src/types.h` against a Python mock of `The Aura Studio`'s `/ws` contract (initial 4-stop gradient state push, server `Ping → masked Pong`, simulated external phone dashboard preset change, bidirectional `tokyo-dusk` / brightness / contrast round-trips with server echo, abrupt hub restart & auto-reconnect, and `getState` keepalive).
+
+### 3. Build & Flash Firmware (PlatformIO)
 ```bash
 cd firmware
 pio run -e esp32c3_supermini -t upload
 pio device monitor -b 115200
 ```
 
-### 3. Host Simulation Unit Tests (No Hardware Required)
-Verifies spring-damper physics convergence, large-dt sub-stepping, asymmetric blink curve, RGB565 theme parsing, night-mode midnight wrap-around, daily focus streak year/leap-year rollover, box breathing cycle, and Aura Studio JSON + RFC 6455 masked WebSocket framing:
-```bash
-cd firmware
-g++ -std=c++17 -Wall -Wextra -Isrc test/sim_test.cpp src/animation/eye_physics.cpp src/animation/themes.cpp -o test/sim_test && ./test/sim_test
-```
-
-### 4. Serial CLI (`115200 baud`)
-| Command | Action |
-|---|---|
-| `help` / `status` | List commands / print heap, WiFi, weather, Aura, and focus stats |
-| `0..18` or `face <n>` | Jump directly to an expression (pauses auto-cycle) |
-| `mode <name>` | `faces`, `clock`, `focus`, `aura`, `timer`, `stopwatch`, `breathe`, `theme` |
-| `theme <0..7>` | Switch color theme |
-| `wifi <ssid> <pass>` | Save Wi-Fi credentials to NVS and reconnect |
-| `city <name>` | Set Open-Meteo city (geocoded automatically, no API key!) |
-| `latlon <lat> <lon> [label]` | Set exact coordinates for weather |
-| `tz <posix_tz>` / `24h <on\|off>` | Configure timezone (e.g. `IST-5:30`) and clock format |
-| `owm <api_key> <city,cc>` | Optional OpenWeatherMap override (`owm off` reverts to Open-Meteo) |
-| `aura <host\|on\|off\|pomo_on\|pomo_off>` | Configure Aura Studio hub & Pomodoro auto-sync |
-| `scene <preset_id>` | Push a room lighting scene immediately |
-| `night <start> <end> <on\|off>` | Configure Night Mode dimming window |
-| `hydrate <on\|off>` | Toggle 45-min hydration/stretch nudges |
-| `setup` | Launch `Smart-Bunny-Setup` SoftAP captive portal |
-| `reset` | Factory-reset NVS configuration |
-
 ---
 
-## Memory Architecture Note (ESP32-C3)
+## Memory & Performance Profile (ESP32-C3, No PSRAM)
 
-The ESP32-C3 SuperMini has no PSRAM, and the Wi-Fi stack shares SRAM with the display framebuffer. Following ESCLabs' design:
-- The flicker-free `Arduino_Canvas` is sized to `240 × 236` (`113,280` bytes, skipping 2 hidden bezel rows top & bottom) and allocated **before** Wi-Fi initializes.
-- **Open-Meteo** and **The Aura Studio** run over plain HTTP/WS locally and remotely — avoiding ~50 KB of TLS heap overhead.
-- The **Captive Setup Portal** (`WebServer` + `DNSServer`) runs exclusively in dedicated boot/setup mode and reboots afterward, consuming **0 bytes** of normal runtime DRAM.
-- Wi-Fi TX power is capped at `8.5 dBm` to stabilize the ESP32-C3 SuperMini's compact ceramic antenna.
+- **Compact Canvas:** `240 × 236` RGB565 (`113,280` B, skipping 2 hidden bezel rows top & bottom) allocated before Wi-Fi initializes, over 40 MHz hardware SPI.
+- **No Hardware FPU Needed:** 130-byte Q15 sine/cosine LUT (`fastSin`/`fastCos`), integer RGB565 blending (`lerp565Int`), precomputed 60-tick analog clock coordinates, and change-guarded gamma PWM backlight writes.
+- **Zero Heap Churn in `loop()`:** Fixed 24-slot particle pool, static 2 KB `WsFrameDecoder` buffer in BSS, mutex-protected stack snapshots for tear-free UI rendering, and `vTaskDelay` frame pacing so the Wi-Fi task never starves.
+- **Actual v2.1.0 ESP32-C3 Build Size:**
+  - **RAM:** `46,072` / `327,680` B (`14.1%`)
+  - **Flash:** `1,616,633` / `1,966,080` B (`82.2%`)
 
 ---
 
@@ -183,38 +261,40 @@ The ESP32-C3 SuperMini has no PSRAM, and the Wi-Fi stack shares SRAM with the di
 ```text
 Smart_Bunny/
 ├── firmware/
-│   ├── platformio.ini             # PlatformIO config (esp32c3_supermini + native)
+│   ├── platformio.ini               # PlatformIO config (esp32c3_supermini + native)
 │   ├── src/
-│   │   ├── main.cpp               # Main loop, button FSM, adaptive dimming
-│   │   ├── config.h               # ESCLabs pinout, canvas geometry & timing constants
-│   │   ├── types.h                # Pure C++ types, streak/night/breathe/WS helpers
-│   │   ├── secrets.example.h      # Safe template for compile-time defaults
-│   │   ├── app_state.h/.cpp       # NVS persistence & FreeRTOS mutex state store
+│   │   ├── main.cpp                 # Main loop, button/touch UX, transitions, life sequencer
+│   │   ├── config.h                 # Pinout (incl. GPIO 7 touch), canvas & timing constants
+│   │   ├── types.h                  # Pure C++ types, LUT trig, ButtonFsm, TouchFsm, protocols
+│   │   ├── secrets.example.h        # Safe template (Hyderabad Aparna Zenon defaults)
+│   │   ├── app_state.h/.cpp         # NVS persistence & FreeRTOS mutex state store
 │   │   ├── animation/
-│   │   │   ├── eye_physics.h/.cpp # Spring-damper gaze, blinks, dilation, nose twitch
-│   │   │   ├── expressions.h/.cpp # 19 Hybrid Bunny-Bot moods + mini eyes
-│   │   │   └── themes.h/.cpp      # 8 palettes (OBSIDIAN default) + RGB565 helpers
+│   │   │   ├── eye_physics.h/.cpp   # Multi-spring leporine physics & mood profiles
+│   │   │   ├── particles.h/.cpp     # Zero-heap 24-slot ambient weather & reaction VFX
+│   │   │   ├── expressions.h/.cpp   # 24 expressive moods + Hybrid Clock mini eyes
+│   │   │   └── themes.h/.cpp        # 13 studio palettes, cross-fade & Aura Mirror
 │   │   ├── display/
-│   │   │   └── gfx_primitives.*   # Vector shapes, arcs, 7-seg digits, weather icons
+│   │   │   └── gfx_primitives.*     # Tilt-aware vectors, arcs, breadcrumb, gradients, 7-seg
 │   │   ├── modes/
-│   │   │   ├── clock_weather.*    # Digital, Analog & Hybrid Bunny-Clock
-│   │   │   ├── productivity.*     # Pomodoro, Timer, Stopwatch, Box Breathing
-│   │   │   └── aura_ui.*          # Aura Studio scene dial & Theme selector
+│   │   │   ├── clock_weather.*      # Digital, Analog & Hybrid Bunny-Clock
+│   │   │   ├── productivity.*       # Pomodoro, Timer, Lap Stopwatch, 3 Breath Protocols
+│   │   │   └── aura_ui.*            # 21-preset Aura Studio room dial & Live Room dashboard
 │   │   ├── net/
-│   │   │   ├── net_manager.*      # WiFi, mDNS, NTP, Open-Meteo/OWM, Aura WS/HTTP
-│   │   │   └── setup_portal.*     # On-demand SoftAP captive setup portal
+│   │   │   ├── ws_protocol.h        # Pure C++ RFC 6455 codec & reconnect backoff
+│   │   │   ├── net_manager.*        # Persistent two-way WS, mDNS + IP cache, Open-Meteo/OWM
+│   │   │   └── setup_portal.*       # On-demand SoftAP captive portal with Wi-Fi scan
 │   │   └── cli/
-│   │       └── serial_cli.*       # 115200-baud runtime configuration CLI
+│   │       └── serial_cli.*         # 115200-baud configuration & diagnostics CLI
 │   └── test/
-│       └── sim_test.cpp           # Host-side C++ physics, logic & WS framing tests
-├── LICENSE                        # MIT License
+│       ├── sim_test.cpp             # 18-suite pure C++ host simulation test suite
+│       └── mock_aura_e2e.py         # Live localhost TCP mock Aura Studio E2E test
+├── LICENSE                          # MIT License (Copyright 2026 Sandeep271958)
 └── README.md
 ```
 
 ---
 
-## Credits & Inspiration
+## Ecosystem & Credits
 
-- **[ESCLabs Bunny Buddy](https://github.com/EDISON-SCIENCE-CORNER/bunnybuddy)** — hardware kit, pinout, 3D enclosure, and GC9A01 canvas layout inspiration.
-- **[Golden Retriever ("Barki") / Hopper Desk Robot](https://github.com/Sandeep271958/Golden_retiever)** — spring-damper eye physics, biological blink profile, and desk-companion Pomodoro spirit.
-- **[The Aura Studio](https://github.com/Sandeep271958/The_Aura_Studio)** — obsidian dark studio visual language and local room-lighting WebSocket/HTTP ecosystem.
+- **[The Aura Studio](https://github.com/Sandeep271958/The_Aura_Studio)** — smart lighting hub, obsidian visual language, and 20-preset WebSocket/HTTP room ecosystem.
+- **[Golden Retriever / Hopper Desk Robot](https://github.com/Sandeep271958/Golden_retiever)** — spring-damper eye physics, biological blink profile, and Pomodoro companion spirit.

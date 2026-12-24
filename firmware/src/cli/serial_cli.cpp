@@ -12,27 +12,57 @@
 static String rxLine;
 
 static void printHelp() {
-    Serial.println("\n--- Smart Bunny CLI (115200 baud) ---");
+    Serial.println("\n--- Smart Bunny CLI v" SMART_BUNNY_VERSION " (115200 baud) ---");
     Serial.println("  help                        Show commands");
-    Serial.println("  status                      System, WiFi, weather & Aura diagnostics");
-    Serial.println("  <0..18> | face <0..18>      Show expression & pause auto cycle");
+    Serial.println("  status | stats              System, WiFi, weather, bond & Aura diagnostics");
+    Serial.println("  <0..23> | face <0..23>      Show expression & pause auto cycle");
+    Serial.println("  pet | boop | yawn           Trigger cute bunny reaction!");
     Serial.println("  mode <faces|clock|focus|aura|timer|stopwatch|breathe|theme>");
-    Serial.println("  theme <0..7>                Switch color theme");
+    Serial.println("  theme <0..12>               Switch color theme");
+    Serial.println("  mirror <on|off>             Live Aura Studio room-color theme mirror");
+    Serial.println("  touch <on|off|high|low|pin N>  Configure behind-case capacitive touch pad");
+    Serial.println("  wxfx <on|off>               Toggle ambient rain/snow/sun-mote particles");
+    Serial.println("  breathe <box|478|coherent>  Select breathing protocol");
     Serial.println("  wifi <ssid> <password>      Save WiFi credentials & reconnect");
     Serial.println("  city <name>                 Set Open-Meteo city (zero API key!)");
     Serial.println("  latlon <lat> <lon> [label]  Set exact coordinates");
     Serial.println("  tz <posix_tz>               e.g. IST-5:30");
     Serial.println("  24h <on|off>                Toggle 24-hour clock");
     Serial.println("  owm <api_key> <city,cc>     Optional OpenWeatherMap (`owm off` disables)");
-    Serial.println("  aura <host|on|off|pomo_on|pomo_off>");
-    Serial.println("  scene <preset_id>           Push Aura Studio scene (e.g. deep-focus, off)");
+    Serial.println("  aura <host|on|off|pomo_on|pomo_off|power on|off|bri N|contrast N|desk on|off|list|status>");
+    Serial.println("  scene <preset_id>           Push any of 21 Aura Studio scenes");
     Serial.println("  night <start> <end> <on|off>");
     Serial.println("  hydrate <on|off>            Toggle hydration/stretch nudge");
     Serial.println("  setup                       Reboot into SoftAP captive portal");
     Serial.println("  reset                       Factory reset NVS settings");
 }
 
+static void printAuraStatus() {
+    AuraState a = AppState.snapshotAura();
+    Serial.println("\n--- The Aura Studio Live Telemetry ---");
+    Serial.printf("Sync: %s | Mirror: %s | AutoPomo: %s | Hub: %s\n",
+                  AppState.cfg.auraEnabled ? "ON" : "OFF",
+                  AppState.cfg.auraMirrorTheme ? "ON" : "OFF",
+                  AppState.cfg.auraAutoPomodoro ? "ON" : "OFF",
+                  AppState.cfg.auraHost);
+    Serial.printf("Online: %s (%s) | IP: %s (cached: %s) | Master: %s (%u%%) | Contrast: %+d | Preset: '%s' | FPS: %u | RX: %lu\n",
+                  a.online ? "YES" : "NO",
+                  a.wsConnected ? "WS LIVE" : (a.online ? "HTTP" : "OFFLINE"),
+                  a.hubIp[0] ? a.hubIp : "-",
+                  AppState.cfg.auraLastIp[0] ? AppState.cfg.auraLastIp : "-",
+                  a.masterOn ? "ON" : "OFF", a.masterBri,
+                  static_cast<int>(a.contrastRatio), a.activePreset, a.hubFps,
+                  static_cast<unsigned long>(a.rxUpdateCount));
+    Serial.printf("Desk: %s %u%% effect='%s' spd=%u int=%u grad=%s\n",
+                  a.deskPower ? "ON" : "OFF", a.deskBri, a.deskEffect,
+                  a.deskSpeed, a.deskIntensity, a.hasGradient ? "YES" : "NO");
+    Serial.printf("WiZ L: %s %u%% mode=%s %uK | WiZ R: %s %u%% mode=%s %uK\n",
+                  a.wizLeft.power ? "ON" : "OFF", a.wizLeft.brightness, a.wizLeft.mode, a.wizLeft.kelvin,
+                  a.wizRight.power ? "ON" : "OFF", a.wizRight.brightness, a.wizRight.mode, a.wizRight.kelvin);
+}
+
 static void printStatus() {
+    WeatherState w = AppState.snapshotWeather();
     Serial.println("\n=== Smart Bunny Status ===");
     Serial.printf("Version: %s | Heap: %lu free / %lu max block\n",
                   SMART_BUNNY_VERSION,
@@ -42,34 +72,37 @@ static void printStatus() {
                   Net.isConnected() ? "CONNECTED" : "OFFLINE",
                   AppState.cfg.wifiSsid,
                   Net.isConnected() ? WiFi.localIP().toString().c_str() : "-");
-    Serial.printf("Theme: %u (%s) | Expr: %u (%s) | Auto: %s\n",
+    Serial.printf("Theme: %u (%s) | Mirror: %s | Expr: %u (%s) | Auto: %s | WxFX: %s\n",
                   AppState.cfg.themeIndex, getTheme(AppState.cfg.themeIndex).name,
+                  AppState.cfg.auraMirrorTheme ? "ON" : "OFF",
                   AppState.cfg.exprIndex, exprName(static_cast<ExprId>(AppState.cfg.exprIndex)),
-                  AppState.cfg.autoCycle ? "ON" : "OFF");
+                  AppState.cfg.autoCycle ? "ON" : "OFF",
+                  AppState.cfg.weatherFx ? "ON" : "OFF");
     Serial.printf("TZ: %s | 24h: %s | Night: %s (%02u:00-%02u:00)\n",
                   AppState.cfg.tzInfo, AppState.cfg.clock24h ? "ON" : "OFF",
                   AppState.cfg.nightEnabled ? "ON" : "OFF",
                   AppState.cfg.nightStartHour, AppState.cfg.nightEndHour);
-    Serial.printf("Weather: %s | %.1f C (WMO %d, %s) | City: %s (%.3f, %.3f)\n",
-                  AppState.weather.valid ? AppState.weather.source : "NONE",
-                  AppState.weather.tempC, AppState.weather.wmoCode,
-                  AppState.weather.isDay ? "day" : "night",
+    Serial.printf("Weather: %s | %.1f C %s (WMO %d, %s) | City: %s (%.3f, %.3f)\n",
+                  w.valid ? w.source : "NONE",
+                  w.tempC, w.label, w.wmoCode,
+                  w.isDay ? "day" : "night",
                   AppState.cfg.cityName, AppState.cfg.weatherLat, AppState.cfg.weatherLon);
-    Serial.printf("Aura Studio: %s | Hub: %s | Online: %s | Scene: '%s'\n",
-                  AppState.cfg.auraEnabled ? "ON" : "OFF",
-                  AppState.cfg.auraHost,
-                  AppState.aura.online ? "YES" : "NO",
-                  AppState.aura.activePreset);
-    Serial.printf("Focus Stats: Today=%u | Streak=%ud | Total=%lu\n",
+    Serial.printf("Focus Stats: Today=%u | Streak=%ud | Total=%lu | Pets=%lu | Happiness=%u%% | Touch: %s (GPIO %u %s)\n",
                   AppState.cfg.todayFocusCount, AppState.cfg.streakDays,
-                  static_cast<unsigned long>(AppState.cfg.totalFocusSessions));
+                  static_cast<unsigned long>(AppState.cfg.totalFocusSessions),
+                  static_cast<unsigned long>(AppState.cfg.totalPets),
+                  AppState.cfg.happiness,
+                  AppState.cfg.touchEnabled ? "ON" : "OFF",
+                  AppState.cfg.touchPin,
+                  AppState.cfg.touchActiveHigh ? "active-HIGH" : "active-LOW");
+    printAuraStatus();
 }
 
 static void handleLine(String line, const CliCallbacks& cb) {
     line.trim();
     if (!line.length()) return;
 
-    // Bare number shortcut: 0..18 jumps to expression (ESCLabs compatible!)
+    // Bare number shortcut: 0..23 jumps to expression
     bool allDigits = true;
     for (size_t i = 0; i < line.length(); i++) {
         if (line[i] < '0' || line[i] > '9') { allDigits = false; break; }
@@ -92,8 +125,14 @@ static void handleLine(String line, const CliCallbacks& cb) {
 
     if (cmd == "help") {
         printHelp();
-    } else if (cmd == "status") {
+    } else if (cmd == "status" || cmd == "stats") {
         printStatus();
+    } else if (cmd == "pet") {
+        if (cb.triggerPet) cb.triggerPet();
+    } else if (cmd == "boop") {
+        if (cb.triggerBoop) cb.triggerBoop();
+    } else if (cmd == "yawn") {
+        if (cb.triggerYawn) cb.triggerYawn();
     } else if (cmd == "face") {
         int n = arg.toInt();
         if (n >= 0 && n < static_cast<int>(ExprId::EXPR_COUNT)) {
@@ -105,7 +144,49 @@ static void handleLine(String line, const CliCallbacks& cb) {
         int n = arg.toInt();
         if (n >= 0 && n < static_cast<int>(ThemeId::THEME_COUNT)) {
             cb.setTheme(n, true);
+        } else {
+            Serial.printf("Theme index 0..%d\n", static_cast<int>(ThemeId::THEME_COUNT) - 1);
         }
+    } else if (cmd == "mirror") {
+        AppState.cfg.auraMirrorTheme = (arg == "on" || arg == "1" || arg == "true");
+        AppState.saveAura();
+        Serial.printf("[CLI] Aura Mirror Theme: %s\n", AppState.cfg.auraMirrorTheme ? "ON" : "OFF");
+    } else if (cmd == "touch") {
+        String low = arg; low.toLowerCase();
+        if (low == "on") AppState.cfg.touchEnabled = true;
+        else if (low == "off") AppState.cfg.touchEnabled = false;
+        else if (low == "high") AppState.cfg.touchActiveHigh = true;
+        else if (low == "low") AppState.cfg.touchActiveHigh = false;
+        else if (low.startsWith("pin ")) {
+            int p = low.substring(4).toInt();
+            if (p >= 0 && p <= 21 && p != TFT_SCK && p != TFT_MOSI && p != TFT_RST &&
+                p != TFT_DC && p != TFT_CS && p != TFT_BL && p != FACE_BTN) {
+                AppState.cfg.touchPin = static_cast<uint8_t>(p);
+                pinMode(AppState.cfg.touchPin, AppState.cfg.touchActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+            } else {
+                Serial.println("[CLI] Unsafe/used GPIO! Recommended free pin: 7");
+                return;
+            }
+        }
+        AppState.saveTouch();
+        if (AppState.cfg.touchEnabled) {
+            pinMode(AppState.cfg.touchPin, AppState.cfg.touchActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+        }
+        Serial.printf("[CLI] Touch sensor: %s (GPIO %u, %s)\n",
+                      AppState.cfg.touchEnabled ? "ON" : "OFF",
+                      AppState.cfg.touchPin,
+                      AppState.cfg.touchActiveHigh ? "active-HIGH" : "active-LOW");
+    } else if (cmd == "wxfx") {
+        AppState.cfg.weatherFx = (arg != "off" && arg != "0");
+        AppState.saveNight();
+        Serial.printf("[CLI] Weather ambient particles: %s\n", AppState.cfg.weatherFx ? "ON" : "OFF");
+    } else if (cmd == "breathe") {
+        arg.toLowerCase();
+        if (arg == "478" || arg == "relax") AppState.cfg.breatheProto = static_cast<uint8_t>(BreatheProtocol::RELAX_478);
+        else if (arg == "coherent" || arg == "55") AppState.cfg.breatheProto = static_cast<uint8_t>(BreatheProtocol::COHERENT_55);
+        else AppState.cfg.breatheProto = static_cast<uint8_t>(BreatheProtocol::BOX_4444);
+        AppState.saveUi();
+        cb.setMode(AppMode::BREATHE);
     } else if (cmd == "mode") {
         arg.toLowerCase();
         if (arg == "faces") cb.setMode(AppMode::FACES);
@@ -184,23 +265,57 @@ static void handleLine(String line, const CliCallbacks& cb) {
             }
         }
     } else if (cmd == "aura") {
-        if (arg == "on") AppState.cfg.auraEnabled = true;
-        else if (arg == "off") AppState.cfg.auraEnabled = false;
-        else if (arg == "pomo_on") AppState.cfg.auraAutoPomodoro = true;
-        else if (arg == "pomo_off") AppState.cfg.auraAutoPomodoro = false;
-        else if (arg.length() > 0) {
+        String low = arg;
+        low.toLowerCase();
+        if (low == "on") { AppState.cfg.auraEnabled = true; AppState.saveAura(); }
+        else if (low == "off") { AppState.cfg.auraEnabled = false; AppState.saveAura(); }
+        else if (low == "pomo_on") { AppState.cfg.auraAutoPomodoro = true; AppState.saveAura(); }
+        else if (low == "pomo_off") { AppState.cfg.auraAutoPomodoro = false; AppState.saveAura(); }
+        else if (low == "status") { printAuraStatus(); return; }
+        else if (low == "list") {
+            Serial.println("--- Aura Studio Scenes (21) ---");
+            for (int i = 0; i < getNumAuraScenes(); i++) {
+                const AuraScene& sc = getAuraScene(i);
+                Serial.printf("  %2d: %-20s (%s)\n", i, sc.id, sc.label);
+            }
+            return;
+        } else if (low.startsWith("power ")) {
+            String v = low.substring(6); v.trim();
+            AuraState a = AppState.snapshotAura();
+            bool target = (v == "toggle") ? !a.masterOn : (v == "on" || v == "1");
+            Net.requestAuraMasterPower(target);
+            Serial.printf("[CLI] Queued Aura Master Power -> %s\n", target ? "ON" : "OFF");
+            return;
+        } else if (low.startsWith("desk ")) {
+            String v = low.substring(5); v.trim();
+            bool target = (v == "on" || v == "1");
+            Net.requestAuraDeskPower(target);
+            Serial.printf("[CLI] Queued Aura Desk Strip Power -> %s\n", target ? "ON" : "OFF");
+            return;
+        } else if (low.startsWith("bri ")) {
+            int val = low.substring(4).toInt();
+            if (val < 0) val = 0;
+            if (val > 100) val = 100;
+            Net.requestAuraBrightness(static_cast<uint8_t>(val));
+            Serial.printf("[CLI] Queued Aura Brightness -> %d%%\n", val);
+            return;
+        } else if (low.startsWith("contrast ")) {
+            int val = low.substring(9).toInt();
+            if (val < -50) val = -50;
+            if (val > 50) val = 50;
+            Net.requestAuraContrast(static_cast<int8_t>(val));
+            Serial.printf("[CLI] Queued Aura Contrast -> %+d\n", val);
+            return;
+        } else if (arg.length() > 0) {
             strncpy(AppState.cfg.auraHost, arg.c_str(), sizeof(AppState.cfg.auraHost) - 1);
             AppState.cfg.auraEnabled = true;
+            AppState.saveAura();
         }
-        AppState.saveAura();
-        Serial.printf("[CLI] Aura: %s (host='%s', autoPomo=%s)\n",
-                      AppState.cfg.auraEnabled ? "ON" : "OFF",
-                      AppState.cfg.auraHost,
-                      AppState.cfg.auraAutoPomodoro ? "ON" : "OFF");
+        printAuraStatus();
     } else if (cmd == "scene") {
         int idx = findAuraSceneById(arg.c_str());
         if (idx >= 0) cb.pushAuraScene(idx);
-        else Serial.println("Unknown scene. Try: deep-focus, warm-minimal, cyberpunk, aurora, sunset, cinema, zen-sanctuary, ocean-abyss, off");
+        else Serial.println("Unknown scene. Type 'aura list' to see all 21 scenes.");
     } else if (cmd == "night") {
         int st = 23, en = 7;
         char onoff[8] = "on";

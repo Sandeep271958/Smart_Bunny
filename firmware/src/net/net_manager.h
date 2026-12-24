@@ -2,6 +2,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <WiFiClient.h>
+#include "ws_protocol.h"
 
 class NetManager {
 public:
@@ -11,6 +13,10 @@ public:
     bool isStarted() const { return _started; }
 
     void requestAuraScene(int sceneIdx);
+    void requestAuraMasterPower(bool on);
+    void requestAuraBrightness(uint8_t bri);
+    void requestAuraContrast(int8_t contrast);
+    void requestAuraDeskPower(bool on);
     void requestWeatherRefresh();
     void reconnectNow();
     void applyTimezone();
@@ -25,18 +31,31 @@ private:
     bool _mdnsStarted = false;
     uint32_t _lastWeatherMs = 0;
     uint32_t _lastAuraPollMs = 0;
-    uint32_t _auraFailCount = 0;
-    uint32_t _auraNextTryMs = 0;
     uint32_t _auraResolvedMs = 0;
     bool _auraHasIp = false;
     uint32_t _auraIpRaw = 0;
 
+    // Persistent two-way RFC 6455 WebSocket connection to The Aura Studio
+    WiFiClient _wsClient;
+    WsFrameDecoder _wsDecoder;
+    AuraReconnectPolicy _wsReconnect;
+    bool _wsOpen = false;
+    uint32_t _wsLastRxMs = 0;
+    uint32_t _wsLastPingMs = 0;
+    bool _wsAwaitingPong = false;
+
     bool geocodeCity(const char* cityName, float& latOut, float& lonOut, char* resolvedName, size_t nameCap);
     bool fetchWeatherOpenMeteo();
     bool fetchWeatherOwm();
-    bool resolveAuraHost(char* ipBuf, size_t ipCap);
-    bool pollAuraState();
-    bool pushAuraSceneWs(int sceneIdx);
+    bool resolveAuraHost(char* ipBuf, size_t ipCap, bool forceMdns);
+    bool connectAuraWs();
+    void closeAuraWs(bool markOffline);
+    void serviceAuraWsIncoming(uint32_t nowMs);
+    bool sendWsFrame(uint8_t firstByte, const uint8_t* payload, uint32_t len);
+    bool sendAuraWsText(const char* jsonBuf, int jsonLen, const char* logTag);
+    bool pollAuraStateHttp();
+    void flushPendingAuraCommands(uint32_t nowMs);
+    bool pushAuraSceneOptimisticAndSend(int sceneIdx);
 };
 
 extern NetManager Net;

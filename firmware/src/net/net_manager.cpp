@@ -54,11 +54,11 @@ void NetManager::start() {
     WiFi.mode(WIFI_STA);
     WiFi.setHostname(SMART_BUNNY_HOSTNAME);
     WiFi.begin(AppState.cfg.wifiSsid, AppState.cfg.wifiPass);
-    WiFi.setTxPower(WIFI_POWER_8_5dBm);  // Helps ESP32-C3 SuperMini small antenna associate reliably
+    WiFi.setTxPower(WIFI_POWER_8_5dBm);  // Reliable ESP32-C3 SuperMini ceramic antenna association
     WiFi.setAutoReconnect(true);
     applyTimezone();
 
-    xTaskCreate(netTaskEntry, "sb_net", 6144, this, 1, nullptr);
+    xTaskCreate(netTaskEntry, "sb_net", 8192, this, 1, nullptr);
 }
 
 bool NetManager::isConnected() const {
@@ -66,21 +66,71 @@ bool NetManager::isConnected() const {
 }
 
 void NetManager::requestAuraScene(int sceneIdx) {
+    const AuraScene& sc = getAuraScene(sceneIdx);
     if (AppState.lock(40)) {
         AppState.aura.pendingSceneIdx = sceneIdx;
+        // Optimistic preview so rapid taps on bunny feel instantaneous
+        AppState.aura.masterOn = sc.masterOn;
+        if (sc.masterOn) {
+            AppState.aura.masterBri = sc.masterBri;
+            AppState.aura.contrastRatio = sc.contrast;
+            AppState.aura.deskColor565 = sc.swatch565;
+            AppState.aura.hasDeskColor = true;
+            AppState.aura.hasGradient = false;
+            AppState.aura.wizLeft.color565 = sc.wlSwatch565;
+            AppState.aura.wizRight.color565 = sc.wrSwatch565;
+        }
+        strncpy(AppState.aura.activePreset, sc.id, sizeof(AppState.aura.activePreset) - 1);
+        AppState.aura.activePreset[sizeof(AppState.aura.activePreset) - 1] = '\0';
         AppState.unlock();
     }
 }
 
-void NetManager::requestWeatherRefresh() {
-    _forceWeather = true;
+void NetManager::requestAuraMasterPower(bool on) {
+    if (AppState.lock(40)) {
+        AppState.aura.masterOn = on;
+        AppState.aura.pendingPower = true;
+        AppState.aura.pendingPowerVal = on;
+        AppState.unlock();
+    }
 }
 
-void NetManager::reconnectNow() {
-    _forceReconnect = true;
+void NetManager::requestAuraBrightness(uint8_t bri) {
+    if (bri > 100) bri = 100;
+    if (AppState.lock(40)) {
+        AppState.aura.masterBri = bri;
+        AppState.aura.masterOn = (bri > 0);
+        AppState.aura.pendingBri = true;
+        AppState.aura.pendingBriVal = bri;
+        AppState.unlock();
+    }
 }
+
+void NetManager::requestAuraContrast(int8_t contrast) {
+    if (contrast < -50) contrast = -50;
+    if (contrast > 50) contrast = 50;
+    if (AppState.lock(40)) {
+        AppState.aura.contrastRatio = contrast;
+        AppState.aura.pendingContrast = true;
+        AppState.aura.pendingContrastVal = contrast;
+        AppState.unlock();
+    }
+}
+
+void NetManager::requestAuraDeskPower(bool on) {
+    if (AppState.lock(40)) {
+        AppState.aura.deskPower = on;
+        AppState.aura.pendingDeskPower = true;
+        AppState.aura.pendingDeskPowerVal = on;
+        AppState.unlock();
+    }
+}
+
+void NetManager::requestWeatherRefresh() { _forceWeather = true; }
+void NetManager::reconnectNow() { _forceReconnect = true; }
 
 void NetManager::stopWifiAndRestart() {
+    closeAuraWs(true);
     WiFi.disconnect(true);
     delay(200);
     ESP.restart();
@@ -109,7 +159,7 @@ bool NetManager::geocodeCity(const char* cityName, float& latOut, float& lonOut,
                 resolvedName[nameCap - 1] = '\0';
             }
             ok = true;
-            Serial.printf("[WX] Geocoded '%s' -> %.3f, %.3f\n", nm, latOut, lonOut);
+            Serial.printf("[WX] Geocoded '%s' -> %.4f, %.4f\n", nm, latOut, lonOut);
         }
     } else {
         Serial.printf("[WX] Geocode HTTP %d\n", code);
@@ -165,16 +215,19 @@ bool NetManager::fetchWeatherOpenMeteo() {
             float temp = cur["temperature_2m"] | 0.0f;
             int wmo = cur["weather_code"] | 0;
             bool isDay = (cur["is_day"] | 1) != 0;
+            const char* lbl = wmoToShortLabel(wmo, isDay);
             if (AppState.lock(50)) {
                 AppState.weather.valid = true;
                 AppState.weather.tempC = temp;
                 AppState.weather.wmoCode = wmo;
                 AppState.weather.isDay = isDay;
-                strncpy(AppState.weather.source, "OM", sizeof(AppState.weather.source));
+                strncpy(AppState.weather.source, "OM", sizeof(AppState.weather.source) - 1);
+                strncpy(AppState.weather.label, lbl, sizeof(AppState.weather.label) - 1);
+                AppState.weather.label[sizeof(AppState.weather.label) - 1] = '\0';
                 AppState.weather.updatedAtMs = millis();
                 AppState.unlock();
             }
-            Serial.printf("[WX] Open-Meteo: %.1f C, WMO %d (%s)\n", temp, wmo, isDay ? "day" : "night");
+            Serial.printf("[WX] Open-Meteo (%s): %.1f C, %s (WMO %d)\n", cityCopy, temp, lbl, wmo);
             ok = true;
         }
     } else {
@@ -225,16 +278,21 @@ bool NetManager::fetchWeatherOwm() {
         if (!err && doc["main"].is<JsonObject>()) {
             float temp = doc["main"]["temp"] | 0.0f;
             const char* ic = doc["weather"][0]["icon"] | "03d";
+            int wmo = owmIconToWmo(ic);
+            bool isDay = (strlen(ic) >= 3 && ic[2] != 'n');
+            const char* lbl = wmoToShortLabel(wmo, isDay);
             if (AppState.lock(50)) {
                 AppState.weather.valid = true;
                 AppState.weather.tempC = temp;
-                AppState.weather.wmoCode = owmIconToWmo(ic);
-                AppState.weather.isDay = (strlen(ic) >= 3 && ic[2] != 'n');
-                strncpy(AppState.weather.source, "OWM", sizeof(AppState.weather.source));
+                AppState.weather.wmoCode = wmo;
+                AppState.weather.isDay = isDay;
+                strncpy(AppState.weather.source, "OWM", sizeof(AppState.weather.source) - 1);
+                strncpy(AppState.weather.label, lbl, sizeof(AppState.weather.label) - 1);
+                AppState.weather.label[sizeof(AppState.weather.label) - 1] = '\0';
                 AppState.weather.updatedAtMs = millis();
                 AppState.unlock();
             }
-            Serial.printf("[WX] OWM: %.1f C (icon %s)\n", temp, ic);
+            Serial.printf("[WX] OWM: %.1f C, %s (icon %s)\n", temp, lbl, ic);
             ok = true;
         }
     } else {
@@ -244,32 +302,170 @@ bool NetManager::fetchWeatherOwm() {
     return ok;
 }
 
-bool NetManager::resolveAuraHost(char* ipBuf, size_t ipCap) {
-    char host[64];
+static void parseBulbObject(JsonObject obj, AuraBulbSnapshot& dst) {
+    dst.power = obj["power"] | true;
+    dst.brightness = obj["brightness"] | 75;
+    const char* md = obj["mode"] | "cct";
+    strncpy(dst.mode, md, sizeof(dst.mode) - 1);
+    dst.mode[sizeof(dst.mode) - 1] = '\0';
+    dst.kelvin = obj["kelvin"] | 2700;
+
+    if (strcmp(dst.mode, "rgb") == 0) {
+        uint16_t c = 0;
+        if (parseHexColor565(obj["color"] | "", c)) dst.color565 = c;
+    } else {
+        dst.color565 = kelvinToRgb565(dst.kelvin);
+    }
+}
+
+// Shared JSON state parser used by BOTH persistent WS push AND HTTP fallback!
+static bool applyAuraStateJson(const JsonDocument& doc, bool viaWs) {
+    if (!doc["payload"].is<JsonObjectConst>()) return false;
+    JsonObjectConst p = doc["payload"].as<JsonObjectConst>();
+    if (doc["type"].is<const char*>() && strcmp(doc["type"].as<const char*>(), "state") != 0) {
+        return false; // Ignore unrelated broadcast messages (e.g. wizDiscovery)
+    }
+
+    bool mOn = p["isMasterOn"] | true;
+    uint8_t mBri = p["masterBrightness"] | 0;
+    int8_t contrast = p["contrastRatio"] | 0;
+    bool syncCorners = p["syncCorners"] | true;
+    const char* preset = p["activePreset"] | "";
+    const char* hubIp = p["network"]["hubIp"] | "";
+
+    JsonObjectConst desk = p["devices"]["desk"].as<JsonObjectConst>();
+    bool deskPwr = desk["power"] | true;
+    uint8_t deskBri = desk["brightness"] | 85;
+    const char* deskEff = desk["effect"] | "solid";
+    uint8_t deskSpd = desk["speed"] | 50;
+    uint8_t deskInt = desk["intensity"] | 50;
+    const char* deskHex = desk["color"] | "";
+    uint16_t desk565 = 0;
+    bool hasC = parseHexColor565(deskHex, desk565);
+
+    bool hasGrad = desk["hasGradient"] | false;
+    uint16_t stops[4] = {0, 0, 0, 0};
+    if (hasGrad && desk["gradientStops"].is<JsonArrayConst>()) {
+        JsonArrayConst arr = desk["gradientStops"].as<JsonArrayConst>();
+        int idx = 0;
+        for (JsonVariantConst v : arr) {
+            if (idx >= 4) break;
+            if (!parseHexColor565(v.as<const char*>(), stops[idx])) stops[idx] = desk565;
+            idx++;
+        }
+        if (idx < 4) hasGrad = false;
+    }
+
+    bool hasWl = p["devices"]["wizLeft"].is<JsonObjectConst>();
+    bool hasWr = p["devices"]["wizRight"].is<JsonObjectConst>();
+    AuraBulbSnapshot wl, wr;
+    if (hasWl) {
+        JsonObjectConst o = p["devices"]["wizLeft"].as<JsonObjectConst>();
+        wl.power = o["power"] | true;
+        wl.brightness = o["brightness"] | 75;
+        strncpy(wl.mode, o["mode"] | "cct", sizeof(wl.mode) - 1);
+        wl.kelvin = o["kelvin"] | 2700;
+        if (strcmp(wl.mode, "rgb") == 0) {
+            uint16_t c = 0;
+            if (parseHexColor565(o["color"] | "", c)) wl.color565 = c;
+        } else wl.color565 = kelvinToRgb565(wl.kelvin);
+    }
+    if (hasWr) {
+        JsonObjectConst o = p["devices"]["wizRight"].as<JsonObjectConst>();
+        wr.power = o["power"] | true;
+        wr.brightness = o["brightness"] | 75;
+        strncpy(wr.mode, o["mode"] | "cct", sizeof(wr.mode) - 1);
+        wr.kelvin = o["kelvin"] | 2700;
+        if (strcmp(wr.mode, "rgb") == 0) {
+            uint16_t c = 0;
+            if (parseHexColor565(o["color"] | "", c)) wr.color565 = c;
+        } else wr.color565 = kelvinToRgb565(wr.kelvin);
+    }
+    (void)parseBulbObject; // silence unused warning if stripped
+
+    uint8_t fps = p["telemetry"]["fps"] | 0;
+    uint32_t up = p["telemetry"]["uptime"] | 0;
+
+    bool saveNewIp = false;
     if (AppState.lock(40)) {
-        strncpy(host, AppState.cfg.auraHost, sizeof(host));
+        AppState.aura.online = true;
+        if (viaWs) AppState.aura.wsConnected = true;
+        AppState.aura.masterOn = mOn;
+        AppState.aura.masterBri = mBri;
+        AppState.aura.contrastRatio = contrast;
+        AppState.aura.syncCorners = syncCorners;
+        strncpy(AppState.aura.activePreset, preset, sizeof(AppState.aura.activePreset) - 1);
+        AppState.aura.activePreset[sizeof(AppState.aura.activePreset) - 1] = '\0';
+
+        AppState.aura.deskPower = deskPwr;
+        AppState.aura.deskBri = deskBri;
+        strncpy(AppState.aura.deskEffect, deskEff, sizeof(AppState.aura.deskEffect) - 1);
+        AppState.aura.deskEffect[sizeof(AppState.aura.deskEffect) - 1] = '\0';
+        AppState.aura.deskSpeed = deskSpd;
+        AppState.aura.deskIntensity = deskInt;
+        if (hasC) {
+            AppState.aura.deskColor565 = desk565;
+            AppState.aura.hasDeskColor = true;
+        }
+        AppState.aura.hasGradient = hasGrad;
+        for (int i = 0; i < 4; i++) AppState.aura.gradientStops[i] = stops[i];
+
+        if (hasWl) AppState.aura.wizLeft = wl;
+        if (hasWr) AppState.aura.wizRight = wr;
+        AppState.aura.hubFps = fps;
+        AppState.aura.hubUptimeSec = up;
+        AppState.aura.lastSyncMs = millis();
+        AppState.aura.rxUpdateCount++;
+
+        IPAddress checkIp;
+        if (hubIp[0] && checkIp.fromString(hubIp) && hubIp[0] != '0') {
+            strncpy(AppState.aura.hubIp, hubIp, sizeof(AppState.aura.hubIp) - 1);
+            AppState.aura.hubIp[sizeof(AppState.aura.hubIp) - 1] = '\0';
+            if (strcmp(AppState.cfg.auraLastIp, hubIp) != 0) {
+                strncpy(AppState.cfg.auraLastIp, hubIp, sizeof(AppState.cfg.auraLastIp) - 1);
+                AppState.cfg.auraLastIp[sizeof(AppState.cfg.auraLastIp) - 1] = '\0';
+                saveNewIp = true;
+            }
+        }
+        AppState.unlock();
+    }
+    if (saveNewIp) {
+        AppState.saveAura();
+        Serial.printf("[AURA] Cached hub IP -> %s (instant future reconnects!)\n", hubIp);
+    }
+    return true;
+}
+
+bool NetManager::resolveAuraHost(char* ipBuf, size_t ipCap, bool forceMdns) {
+    char host[64];
+    char lastIp[20];
+    if (AppState.lock(40)) {
+        strncpy(host, AppState.cfg.auraHost, sizeof(host) - 1);
         host[sizeof(host) - 1] = '\0';
+        strncpy(lastIp, AppState.cfg.auraLastIp, sizeof(lastIp) - 1);
+        lastIp[sizeof(lastIp) - 1] = '\0';
         AppState.unlock();
     } else {
         return false;
     }
     if (!host[0]) return false;
 
-    // Direct IPv4 fast path
+    // 1. Direct IPv4 fast path
     IPAddress ip;
     if (ip.fromString(host)) {
         snprintf(ipBuf, ipCap, "%s", host);
         return true;
     }
 
-    // Re-resolve .local host every 60s or when missing
+    // 2. Cached runtime IP (60s TTL)
     uint32_t now = millis();
-    if (_auraHasIp && (now - _auraResolvedMs) < 60000UL) {
+    if (!forceMdns && _auraHasIp && elapsedMs(now, _auraResolvedMs) < 60000UL) {
         IPAddress cached(_auraIpRaw);
         snprintf(ipBuf, ipCap, "%s", cached.toString().c_str());
         return true;
     }
 
+    // 3. mDNS resolution (aura-hub.local)
     size_t len = strlen(host);
     if (len > 6 && strcasecmp(host + len - 6, ".local") == 0) {
         if (!_mdnsStarted) {
@@ -285,6 +481,15 @@ bool NetManager::resolveAuraHost(char* ipBuf, size_t ipCap) {
             snprintf(ipBuf, ipCap, "%s", res.toString().c_str());
             return true;
         }
+        // 4. Fallback to NVS-persisted last known IP if mDNS temporarily dropped!
+        IPAddress saved;
+        if (lastIp[0] && saved.fromString(lastIp)) {
+            _auraHasIp = true;
+            _auraIpRaw = static_cast<uint32_t>(saved);
+            _auraResolvedMs = now - 45000UL; // retry mDNS again in ~15s
+            snprintf(ipBuf, ipCap, "%s", lastIp);
+            return true;
+        }
         return false;
     }
 
@@ -292,9 +497,196 @@ bool NetManager::resolveAuraHost(char* ipBuf, size_t ipCap) {
     return true;
 }
 
-bool NetManager::pollAuraState() {
+void NetManager::closeAuraWs(bool markOffline) {
+    if (_wsOpen || _wsClient.connected()) {
+        _wsClient.stop();
+    }
+    _wsOpen = false;
+    _wsAwaitingPong = false;
+    _wsDecoder.reset();
+    if (AppState.lock(30)) {
+        AppState.aura.wsConnected = false;
+        if (markOffline) AppState.aura.online = false;
+        AppState.unlock();
+    }
+}
+
+bool NetManager::sendWsFrame(uint8_t firstByte, const uint8_t* payload, uint32_t len) {
+    if (!_wsOpen || !_wsClient.connected()) return false;
+    uint8_t maskKey[4] = {
+        static_cast<uint8_t>(esp_random() & 0xFF),
+        static_cast<uint8_t>(esp_random() & 0xFF),
+        static_cast<uint8_t>(esp_random() & 0xFF),
+        static_cast<uint8_t>(esp_random() & 0xFF)
+    };
+    uint8_t frameBuf[548];
+    uint32_t frameLen = encodeWsMaskedFrame(firstByte, payload, len, maskKey, frameBuf, sizeof(frameBuf));
+    if (frameLen == 0) return false;
+    size_t written = _wsClient.write(frameBuf, frameLen);
+    if (written != frameLen) {
+        closeAuraWs(true);
+        _wsReconnect.onFailure(millis());
+        return false;
+    }
+    return true;
+}
+
+bool NetManager::sendAuraWsText(const char* jsonBuf, int jsonLen, const char* logTag) {
+    if (!jsonBuf || jsonLen <= 0) return false;
+    if (!sendWsFrame(0x81, reinterpret_cast<const uint8_t*>(jsonBuf), static_cast<uint32_t>(jsonLen))) {
+        return false;
+    }
+    Serial.printf("[AURA] WS TX %s\n", logTag);
+    return true;
+}
+
+bool NetManager::connectAuraWs() {
     char ipBuf[64];
-    if (!resolveAuraHost(ipBuf, sizeof(ipBuf))) {
+    if (!resolveAuraHost(ipBuf, sizeof(ipBuf), _wsReconnect.shouldReResolveMdns())) {
+        _wsReconnect.onFailure(millis());
+        return false;
+    }
+
+    _wsClient.stop();
+    _wsClient.setTimeout(2);
+    if (!_wsClient.connect(ipBuf, 80, 1200)) {
+        _auraHasIp = false;
+        _wsReconnect.onFailure(millis());
+        return false;
+    }
+
+    uint8_t nonce[16];
+    for (int i = 0; i < 16; i += 4) {
+        uint32_t r = esp_random();
+        nonce[i]     = static_cast<uint8_t>(r & 0xFF);
+        nonce[i + 1] = static_cast<uint8_t>((r >> 8) & 0xFF);
+        nonce[i + 2] = static_cast<uint8_t>((r >> 16) & 0xFF);
+        nonce[i + 3] = static_cast<uint8_t>((r >> 24) & 0xFF);
+    }
+    char keyB64[32];
+    if (encodeBase64(nonce, sizeof(nonce), keyB64, sizeof(keyB64)) == 0) {
+        _wsClient.stop();
+        _wsReconnect.onFailure(millis());
+        return false;
+    }
+
+    char req[220];
+    snprintf(req, sizeof(req),
+             "GET /ws HTTP/1.1\r\n"
+             "Host: %s\r\n"
+             "Upgrade: websocket\r\n"
+             "Connection: Upgrade\r\n"
+             "Sec-WebSocket-Key: %s\r\n"
+             "Sec-WebSocket-Version: 13\r\n\r\n",
+             ipBuf, keyB64);
+    _wsClient.print(req);
+
+    // Wait for HTTP/1.1 101 Switching Protocols status line + blank header terminator
+    uint32_t t0 = millis();
+    char statusLine[64] = "";
+    size_t sp = 0;
+    bool gotStatus = false;
+    bool sawNl = false;
+    bool headersDone = false;
+
+    while (_wsClient.connected() && elapsedMs(millis(), t0) < 1500) {
+        if (!_wsClient.available()) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            continue;
+        }
+        char c = static_cast<char>(_wsClient.read());
+        if (!gotStatus) {
+            if (c == '\n') { gotStatus = true; sawNl = true; }
+            else if (c != '\r' && sp < sizeof(statusLine) - 1) statusLine[sp++] = c;
+        } else {
+            if (c == '\r') continue;
+            if (c == '\n') {
+                if (sawNl) { headersDone = true; break; }
+                sawNl = true;
+            } else {
+                sawNl = false;
+            }
+        }
+    }
+    statusLine[sp] = '\0';
+    if (!gotStatus || !headersDone || !isHttp101Upgrade(statusLine)) {
+        _wsClient.stop();
+        _wsReconnect.onFailure(millis());
+        return false;
+    }
+
+    _wsOpen = true;
+    _wsDecoder.reset();
+    _wsLastRxMs = millis();
+    _wsLastPingMs = _wsLastRxMs;
+    _wsAwaitingPong = false;
+    _wsReconnect.onSuccess(_wsLastRxMs);
+    if (AppState.lock(30)) {
+        AppState.aura.online = true;
+        AppState.aura.wsConnected = true;
+        AppState.unlock();
+    }
+    Serial.printf("[AURA] Persistent two-way WS linked -> ws://%s/ws\n", ipBuf);
+    return true;
+}
+
+void NetManager::serviceAuraWsIncoming(uint32_t nowMs) {
+    if (!_wsOpen) return;
+    if (!_wsClient.connected()) {
+        Serial.println("[AURA] WS disconnected by peer, will reconnect.");
+        closeAuraWs(true);
+        _wsReconnect.onFailure(nowMs);
+        return;
+    }
+
+    int budget = 2048; // bounded per tick so UI & WiFi stay snappy
+    while (_wsClient.available() > 0 && budget-- > 0) {
+        int ch = _wsClient.read();
+        if (ch < 0) break;
+        WsRxEvent ev = _wsDecoder.feed(static_cast<uint8_t>(ch));
+        if (ev == WsRxEvent::NONE) continue;
+
+        _wsLastRxMs = nowMs;
+        _wsAwaitingPong = false;
+
+        if (ev == WsRxEvent::TEXT) {
+            JsonDocument doc;
+            DeserializationError err = deserializeJson(doc, _wsDecoder.textPayload(), _wsDecoder.textLength());
+            if (!err) {
+                applyAuraStateJson(doc, true);
+            }
+        } else if (ev == WsRxEvent::PING) {
+            // Immediate RFC 6455 masked Pong echoing ping payload!
+            sendWsFrame(0x8A, _wsDecoder.ctrlPayload(), static_cast<uint32_t>(_wsDecoder.ctrlLength()));
+        } else if (ev == WsRxEvent::CLOSE || ev == WsRxEvent::ERROR) {
+            Serial.printf("[AURA] WS %s -> reconnecting.\n", ev == WsRxEvent::CLOSE ? "closed" : "frame error");
+            closeAuraWs(true);
+            _wsReconnect.onFailure(nowMs);
+            return;
+        }
+    }
+
+    // App-layer keepalive (SmartLight responds to {"type":"getState"} with full broadcast!)
+    if (_wsAwaitingPong) {
+        if (elapsedMs(nowMs, _wsLastPingMs) >= AURA_WS_TIMEOUT_MS) {
+            Serial.println("[AURA] WS keepalive timeout -> reconnecting.");
+            closeAuraWs(true);
+            _auraHasIp = false;
+            _wsReconnect.onFailure(nowMs);
+        }
+    } else if (elapsedMs(nowMs, _wsLastRxMs) >= AURA_WS_PING_MS) {
+        char pingJson[28];
+        int n = formatAuraGetStateJson(pingJson, sizeof(pingJson));
+        if (sendAuraWsText(pingJson, n, "getState")) {
+            _wsAwaitingPong = true;
+            _wsLastPingMs = nowMs;
+        }
+    }
+}
+
+bool NetManager::pollAuraStateHttp() {
+    char ipBuf[64];
+    if (!resolveAuraHost(ipBuf, sizeof(ipBuf), false)) {
         if (AppState.lock(30)) { AppState.aura.online = false; AppState.unlock(); }
         return false;
     }
@@ -303,7 +695,7 @@ bool NetManager::pollAuraState() {
     snprintf(url, sizeof(url), "http://%s/api/state", ipBuf);
 
     HTTPClient http;
-    http.setTimeout(1500);
+    http.setTimeout(1400);
     if (!http.begin(url)) return false;
 
     int code = http.GET();
@@ -311,121 +703,75 @@ bool NetManager::pollAuraState() {
     if (code == 200) {
         JsonDocument doc;
         DeserializationError err = deserializeJson(doc, http.getStream());
-        if (!err && doc["payload"].is<JsonObject>()) {
-            JsonObject p = doc["payload"];
-            bool mOn = p["isMasterOn"] | true;
-            uint8_t mBri = p["masterBrightness"] | 0;
-            const char* preset = p["activePreset"] | "";
-            const char* deskHex = p["devices"]["desk"]["color"] | "";
-            uint16_t desk565 = 0;
-            bool hasC = parseHexColor565(deskHex, desk565);
-
-            if (AppState.lock(40)) {
-                AppState.aura.online = true;
-                AppState.aura.masterOn = mOn;
-                AppState.aura.masterBri = mBri;
-                strncpy(AppState.aura.activePreset, preset, sizeof(AppState.aura.activePreset) - 1);
-                AppState.aura.activePreset[sizeof(AppState.aura.activePreset) - 1] = '\0';
-                if (hasC) {
-                    AppState.aura.deskColor565 = desk565;
-                    AppState.aura.hasDeskColor = true;
-                }
-                AppState.aura.lastSyncMs = millis();
-                AppState.unlock();
-            }
-            ok = true;
-        }
+        if (!err) ok = applyAuraStateJson(doc, false);
     } else {
         if (AppState.lock(30)) { AppState.aura.online = false; AppState.unlock(); }
-        _auraHasIp = false;  // Re-resolve next retry in case IP changed
+        _auraHasIp = false;
     }
     http.end();
     return ok;
 }
 
-bool NetManager::pushAuraSceneWs(int sceneIdx) {
-    char ipBuf[64];
-    if (!resolveAuraHost(ipBuf, sizeof(ipBuf))) return false;
-
+bool NetManager::pushAuraSceneOptimisticAndSend(int sceneIdx) {
     const AuraScene& sc = getAuraScene(sceneIdx);
-    char jsonBuf[512];
+    char jsonBuf[520];
     int jsonLen = formatAuraSceneJson(sc, jsonBuf, sizeof(jsonBuf));
     if (jsonLen <= 0 || jsonLen >= static_cast<int>(sizeof(jsonBuf))) return false;
+    return sendAuraWsText(jsonBuf, jsonLen, sc.id);
+}
 
-    WiFiClient client;
-    client.setTimeout(2);
-    if (!client.connect(ipBuf, 80, 1800)) {
-        Serial.printf("[AURA] WS connect failed (%s)\n", ipBuf);
-        _auraHasIp = false;
-        return false;
+void NetManager::flushPendingAuraCommands(uint32_t nowMs) {
+    if (!AppState.cfg.auraEnabled) return;
+
+    int pendingScene = -1;
+    bool doPwr = false, pwrVal = true;
+    bool doBri = false; uint8_t briVal = 80;
+    bool doCon = false; int8_t conVal = 0;
+    bool doDesk = false, deskVal = true;
+
+    if (!AppState.lock(25)) return;
+    pendingScene = AppState.aura.pendingSceneIdx;
+    doPwr = AppState.aura.pendingPower;   pwrVal = AppState.aura.pendingPowerVal;
+    doBri = AppState.aura.pendingBri;     briVal = AppState.aura.pendingBriVal;
+    doCon = AppState.aura.pendingContrast; conVal = AppState.aura.pendingContrastVal;
+    doDesk = AppState.aura.pendingDeskPower; deskVal = AppState.aura.pendingDeskPowerVal;
+    bool hasAny = (pendingScene >= 0) || doPwr || doBri || doCon || doDesk;
+    if (hasAny && _wsOpen) {
+        AppState.aura.pendingSceneIdx = -1;
+        AppState.aura.pendingPower = false;
+        AppState.aura.pendingBri = false;
+        AppState.aura.pendingContrast = false;
+        AppState.aura.pendingDeskPower = false;
     }
+    AppState.unlock();
 
-    // Minimal RFC 6455 HTTP Upgrade request (16 random bytes base64-ish via fixed valid key)
-    client.print("GET /ws HTTP/1.1\r\n");
-    client.print("Host: "); client.print(ipBuf); client.print("\r\n");
-    client.print("Upgrade: websocket\r\n");
-    client.print("Connection: Upgrade\r\n");
-    client.print("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n");
-    client.print("Sec-WebSocket-Version: 13\r\n\r\n");
-
-    uint32_t t0 = millis();
-    String statusLine;
-    while (client.connected() && (millis() - t0 < 1500)) {
-        if (client.available()) {
-            statusLine = client.readStringUntil('\n');
-            break;
+    if (!hasAny) return;
+    if (!_wsOpen) {
+        // Attempt an immediate connect when user actively presses a button!
+        if (_wsReconnect.ready(nowMs) && connectAuraWs()) {
+            flushPendingAuraCommands(nowMs);
         }
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    if (statusLine.indexOf("101") < 0) {
-        client.stop();
-        Serial.printf("[AURA] WS handshake failed: %s\n", statusLine.c_str());
-        return false;
-    }
-    // Drain remaining upgrade headers
-    while (client.available()) {
-        String hdr = client.readStringUntil('\n');
-        if (hdr == "\r" || hdr.length() == 0) break;
+        return;
     }
 
-    uint8_t maskKey[4] = {
-        static_cast<uint8_t>(esp_random() & 0xFF),
-        static_cast<uint8_t>(esp_random() & 0xFF),
-        static_cast<uint8_t>(esp_random() & 0xFF),
-        static_cast<uint8_t>(esp_random() & 0xFF)
-    };
-    uint8_t frameBuf[540];
-    uint32_t frameLen = encodeWsTextFrame(
-        reinterpret_cast<const uint8_t*>(jsonBuf),
-        static_cast<uint32_t>(jsonLen),
-        maskKey,
-        frameBuf,
-        sizeof(frameBuf)
-    );
-    if (frameLen == 0) {
-        client.stop();
-        return false;
+    char cmdJson[160];
+    if (pendingScene >= 0) pushAuraSceneOptimisticAndSend(pendingScene);
+    if (doPwr) {
+        int n = formatAuraMasterPowerJson(pwrVal, cmdJson, sizeof(cmdJson));
+        sendAuraWsText(cmdJson, n, pwrVal ? "power:ON" : "power:OFF");
     }
-    client.write(frameBuf, frameLen);
-    client.flush();
-    vTaskDelay(pdMS_TO_TICKS(80));
-
-    // Send clean masked WS close frame (opcode 0x8)
-    uint8_t closeFrame[6] = {0x88, 0x80, 0x12, 0x34, 0x56, 0x78};
-    client.write(closeFrame, sizeof(closeFrame));
-    client.stop();
-
-    Serial.printf("[AURA] Pushed scene '%s' to %s\n", sc.id, ipBuf);
-    if (AppState.lock(40)) {
-        AppState.aura.online = true;
-        AppState.aura.masterOn = sc.masterOn;
-        strncpy(AppState.aura.activePreset, sc.id, sizeof(AppState.aura.activePreset) - 1);
-        AppState.aura.deskColor565 = sc.swatch565;
-        AppState.aura.hasDeskColor = sc.masterOn;
-        AppState.aura.lastSyncMs = millis();
-        AppState.unlock();
+    if (doBri) {
+        int n = formatAuraBrightnessJson(briVal, cmdJson, sizeof(cmdJson));
+        sendAuraWsText(cmdJson, n, "brightness");
     }
-    return true;
+    if (doCon) {
+        int n = formatAuraContrastJson(conVal, cmdJson, sizeof(cmdJson));
+        sendAuraWsText(cmdJson, n, "contrast");
+    }
+    if (doDesk) {
+        int n = formatAuraDeskPowerJson(deskVal, cmdJson, sizeof(cmdJson));
+        sendAuraWsText(cmdJson, n, deskVal ? "desk:ON" : "desk:OFF");
+    }
 }
 
 void NetManager::taskLoop() {
@@ -433,12 +779,14 @@ void NetManager::taskLoop() {
     for (;;) {
         if (_forceReconnect) {
             _forceReconnect = false;
+            closeAuraWs(true);
             WiFi.disconnect();
             vTaskDelay(pdMS_TO_TICKS(150));
             WiFi.begin(AppState.cfg.wifiSsid, AppState.cfg.wifiPass);
             WiFi.setTxPower(WIFI_POWER_8_5dBm);
             _mdnsStarted = false;
             _auraHasIp = false;
+            _wsReconnect.onSuccess(millis());
             firstWeather = true;
         }
 
@@ -451,8 +799,8 @@ void NetManager::taskLoop() {
 
             uint32_t now = millis();
 
-            // 1. Weather refresh (OpenWeatherMap if configured, else zero-key Open-Meteo)
-            if (firstWeather || _forceWeather || (now - _lastWeatherMs) >= WEATHER_REFRESH_MS) {
+            // 1. Weather refresh (Hyderabad Aparna Zenon by default, zero API key!)
+            if (firstWeather || _forceWeather || elapsedMs(now, _lastWeatherMs) >= WEATHER_REFRESH_MS) {
                 _forceWeather = false;
                 firstWeather = false;
                 bool ok = (AppState.cfg.owmKey[0] && AppState.cfg.owmCity[0])
@@ -461,33 +809,26 @@ void NetManager::taskLoop() {
                 _lastWeatherMs = ok ? now : (now - WEATHER_REFRESH_MS + 60000UL);
             }
 
-            // 2. Push pending Aura Studio scene update immediately
-            int pendingScene = -1;
-            if (AppState.cfg.auraEnabled && AppState.lock(30)) {
-                pendingScene = AppState.aura.pendingSceneIdx;
-                AppState.aura.pendingSceneIdx = -1;
-                AppState.unlock();
-            }
-            if (pendingScene >= 0) {
-                pushAuraSceneWs(pendingScene);
-                _lastAuraPollMs = now;
-                _auraFailCount = 0;
-                _auraNextTryMs = now + AURA_POLL_MS;
-            }
-
-            // 3. Periodic Aura Studio state poll with gentle backoff when hub is offline
-            if (AppState.cfg.auraEnabled && now >= _auraNextTryMs && (now - _lastAuraPollMs) >= AURA_POLL_MS) {
-                _lastAuraPollMs = now;
-                if (pollAuraState()) {
-                    _auraFailCount = 0;
-                    _auraNextTryMs = now + AURA_POLL_MS;
-                } else {
-                    _auraFailCount++;
-                    uint32_t backoff = (_auraFailCount >= 5) ? 30000UL : (AURA_POLL_MS * (_auraFailCount + 1));
-                    _auraNextTryMs = now + backoff;
+            // 2. Seamless two-way persistent WebSocket with The Aura Studio
+            if (!AppState.cfg.auraEnabled) {
+                if (_wsOpen) closeAuraWs(true);
+            } else if (_wsOpen) {
+                serviceAuraWsIncoming(now);
+                flushPendingAuraCommands(now);
+            } else if (_wsReconnect.ready(now)) {
+                if (connectAuraWs()) {
+                    serviceAuraWsIncoming(millis());
+                    flushPendingAuraCommands(millis());
+                } else if (elapsedMs(now, _lastAuraPollMs) >= AURA_POLL_MS) {
+                    // Graceful HTTP fallback if WS unavailable
+                    _lastAuraPollMs = now;
+                    pollAuraStateHttp();
                 }
             }
+        } else if (_wsOpen) {
+            closeAuraWs(true);
         }
-        vTaskDelay(pdMS_TO_TICKS(250));
+
+        vTaskDelay(pdMS_TO_TICKS(_wsOpen ? 25 : 150));
     }
 }
