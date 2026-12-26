@@ -11,6 +11,7 @@ struct CliCallbacks {
     void (*triggerBoop)();
     void (*triggerYawn)();
     void (*enterSetupPortal)();
+    void (*enterWebOta)();
 };
 
 void pollSerialCli(const CliCallbacks& cb, AppMode currentMode);

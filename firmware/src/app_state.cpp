@@ -30,6 +30,7 @@ void AppStateStore::applyCompileDefaults() {
     copyStr(cfg.owmCity, sizeof(cfg.owmCity), DEFAULT_OWM_CITY);
     copyStr(cfg.auraHost, sizeof(cfg.auraHost), DEFAULT_AURA_HOST);
     cfg.auraEnabled = DEFAULT_AURA_ENABLED;
+    copyStr(cfg.otaPass, sizeof(cfg.otaPass), DEFAULT_OTA_PASSWORD);
 }
 
 void AppStateStore::load() {
@@ -56,6 +57,7 @@ void AppStateStore::load() {
     cfg.auraMirrorTheme = p.getBool("auraMir", cfg.auraMirrorTheme);
     if (p.isKey("auraH")) { s = p.getString("auraH", DEFAULT_AURA_HOST); copyStr(cfg.auraHost, sizeof(cfg.auraHost), s.c_str()); }
     if (p.isKey("auraIp")) { s = p.getString("auraIp", ""); copyStr(cfg.auraLastIp, sizeof(cfg.auraLastIp), s.c_str()); }
+    if (p.isKey("otaP"))   { s = p.getString("otaP", "");   copyStr(cfg.otaPass, sizeof(cfg.otaPass), s.c_str()); }
 
     cfg.touchEnabled = p.getBool("tchEn", DEFAULT_TOUCH_ENABLED);
     cfg.touchPin = p.getUChar("tchPin", DEFAULT_TOUCH_PIN);
@@ -126,6 +128,13 @@ void AppStateStore::saveAura() {
     p.putBool("auraMir", cfg.auraMirrorTheme);
     p.putString("auraH", cfg.auraHost);
     p.putString("auraIp", cfg.auraLastIp);
+    p.end();
+}
+
+void AppStateStore::saveOta() {
+    Preferences p;
+    if (!p.begin("sbunny", false)) return;
+    p.putString("otaP", cfg.otaPass);
     p.end();
 }
 

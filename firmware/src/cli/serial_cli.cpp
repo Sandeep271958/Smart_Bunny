@@ -5,6 +5,7 @@
 #include "../animation/themes.h"
 #include "../modes/aura_ui.h"
 #include "../net/net_manager.h"
+#include "../net/ota_manager.h"
 #include <WiFi.h>
 #include <cstring>
 #include <cstdlib>
@@ -33,6 +34,8 @@ static void printHelp() {
     Serial.println("  scene <preset_id>           Push any of 21 Aura Studio scenes");
     Serial.println("  night <start> <end> <on|off>");
     Serial.println("  hydrate <on|off>            Toggle hydration/stretch nudge");
+    Serial.println("  ota | ota pass <pw|off>     Inspect OTA status or set ArduinoOTA password");
+    Serial.println("  otaweb                      Launch browser drag-and-drop /update Web OTA");
     Serial.println("  setup                       Reboot into SoftAP captive portal");
     Serial.println("  reset                       Factory reset NVS settings");
 }
@@ -64,10 +67,15 @@ static void printAuraStatus() {
 static void printStatus() {
     WeatherState w = AppState.snapshotWeather();
     Serial.println("\n=== Smart Bunny Status ===");
-    Serial.printf("Version: %s | Heap: %lu free / %lu max block\n",
+    Serial.printf("Version: %s | Partition: %s | Heap: %lu free / %lu max block\n",
                   SMART_BUNNY_VERSION,
+                  Ota.activePartitionLabel(),
                   static_cast<unsigned long>(ESP.getFreeHeap()),
                   static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    Serial.printf("OTA: %s (%s.local:3232, auth: %s)\n",
+                  Ota.isActive() ? "READY" : "WAITING WIFI",
+                  SMART_BUNNY_HOSTNAME,
+                  AppState.cfg.otaPass[0] ? "password" : "open-LAN");
     Serial.printf("WiFi: %s | SSID: '%s' | IP: %s\n",
                   Net.isConnected() ? "CONNECTED" : "OFFLINE",
                   AppState.cfg.wifiSsid,
@@ -332,6 +340,27 @@ static void handleLine(String line, const CliCallbacks& cb) {
         AppState.cfg.hydrateEnabled = (arg != "off" && arg != "0");
         AppState.saveNight();
         Serial.printf("[CLI] Hydration nudge: %s\n", AppState.cfg.hydrateEnabled ? "ON" : "OFF");
+    } else if (cmd == "ota") {
+        if (arg.startsWith("pass ")) {
+            String pw = arg.substring(5); pw.trim();
+            if (pw == "off" || pw == "none") AppState.cfg.otaPass[0] = '\0';
+            else {
+                strncpy(AppState.cfg.otaPass, pw.c_str(), sizeof(AppState.cfg.otaPass) - 1);
+                AppState.cfg.otaPass[sizeof(AppState.cfg.otaPass) - 1] = '\0';
+            }
+            AppState.saveOta();
+            Ota.stop();
+            if (Net.isConnected()) Ota.begin();
+            Serial.printf("[OTA] Auth updated -> %s\n", AppState.cfg.otaPass[0] ? "password" : "open-LAN");
+        } else {
+            Serial.printf("[OTA] Partition: %s | Status: %s | Host: %s.local:3232 | Auth: %s\n",
+                          Ota.activePartitionLabel(),
+                          Ota.isActive() ? "READY" : "WAITING WIFI",
+                          SMART_BUNNY_HOSTNAME,
+                          AppState.cfg.otaPass[0] ? "password" : "open-LAN");
+        }
+    } else if (cmd == "otaweb") {
+        if (cb.enterWebOta) cb.enterWebOta();
     } else if (cmd == "setup") {
         cb.enterSetupPortal();
     } else if (cmd == "reset") {

@@ -34,8 +34,14 @@
 #include "modes/productivity.h"
 #include "modes/aura_ui.h"
 #include "net/net_manager.h"
+#include "net/ota_manager.h"
 #include "net/setup_portal.h"
 #include "cli/serial_cli.h"
+
+// Defer ESP-IDF OTA rollback verification until setup() & display init succeed!
+extern "C" bool verifyRollbackLater() {
+    return true;
+}
 
 // ---------- Display (240x236 canvas fits cleanly alongside WiFi on ESP32-C3!) ----------
 static Arduino_DataBus* bus = new Arduino_HWSPI(TFT_DC, TFT_CS, TFT_SCK, TFT_MOSI, GFX_NOT_DEFINED);
@@ -737,13 +743,29 @@ void setup() {
 
     Serial.printf("[WX] Default city: %s (%.4f, %.4f)\n",
                   AppState.cfg.cityName, AppState.cfg.weatherLat, AppState.cfg.weatherLon);
-    Serial.println("Type 'help' for CLI commands (pet, touch, Aura Studio, 13 themes, weather).");
+    Serial.printf("[OTA] Running partition: %s (dual-OTA rollback protection active)\n",
+                  Ota.activePartitionLabel());
+    Serial.println("Type 'help' for CLI commands (pet, touch, ota, otaweb, Aura Studio).");
+    // Lock in new OTA firmware now that display, canvas, state & pins initialized cleanly!
+    OtaManager::markBootValid();
 }
 
 void loop() {
     uint32_t now = millis();
     if (!Net.isStarted() && now > WIFI_START_DELAY_MS) {
         Net.start();
+    }
+
+    // Start ArduinoOTA once Wi-Fi connects; service it on main thread so display progress is race-free
+    if (Net.isConnected() && !Ota.isActive()) {
+        Ota.begin();
+    }
+    if (Ota.isActive()) {
+        Ota.handle();
+        if (Ota.isUpdating()) {
+            delay(1);
+            return;
+        }
     }
 
     WeatherState wxSnap = AppState.snapshotWeather();
@@ -768,7 +790,8 @@ void loop() {
         triggerPetReaction,
         triggerBoopReaction,
         triggerYawnReaction,
-        runSetupPortalBlocking
+        runSetupPortalBlocking,
+        runWebOtaBlocking
     };
     pollSerialCli(cb, mode);
 

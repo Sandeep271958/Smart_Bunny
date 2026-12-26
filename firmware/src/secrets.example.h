@@ -24,3 +24,6 @@
 // The Aura Studio smart lighting hub on your local Wi-Fi (auto two-way WebSocket!)
 #define DEFAULT_AURA_HOST    "aura-hub.local"
 #define DEFAULT_AURA_ENABLED true
+
+// Optional ArduinoOTA password (leave empty for open LAN updates via smart-bunny.local)
+#define DEFAULT_OTA_PASSWORD ""

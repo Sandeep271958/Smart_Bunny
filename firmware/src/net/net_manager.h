@@ -20,6 +20,8 @@ public:
     void requestWeatherRefresh();
     void reconnectNow();
     void applyTimezone();
+    void setOtaActive(bool active);
+    bool isOtaActive() const { return _otaActive; }
 
     // Runs inside dedicated FreeRTOS background task
     void taskLoop();
@@ -28,6 +30,7 @@ private:
     bool _started = false;
     volatile bool _forceWeather = false;
     volatile bool _forceReconnect = false;
+    volatile bool _otaActive = false;
     bool _mdnsStarted = false;
     uint32_t _lastWeatherMs = 0;
     uint32_t _lastAuraPollMs = 0;

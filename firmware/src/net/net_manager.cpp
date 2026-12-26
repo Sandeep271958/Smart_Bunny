@@ -128,6 +128,7 @@ void NetManager::requestAuraDeskPower(bool on) {
 
 void NetManager::requestWeatherRefresh() { _forceWeather = true; }
 void NetManager::reconnectNow() { _forceReconnect = true; }
+void NetManager::setOtaActive(bool active) { _otaActive = active; }
 
 void NetManager::stopWifiAndRestart() {
     closeAuraWs(true);
@@ -777,6 +778,12 @@ void NetManager::flushPendingAuraCommands(uint32_t nowMs) {
 void NetManager::taskLoop() {
     bool firstWeather = true;
     for (;;) {
+        // Yield Wi-Fi & heap completely while an OTA flash write is in progress
+        if (_otaActive) {
+            if (_wsOpen) closeAuraWs(false);
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
         if (_forceReconnect) {
             _forceReconnect = false;
             closeAuraWs(true);

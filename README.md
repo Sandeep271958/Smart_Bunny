@@ -5,7 +5,7 @@
 ### Expressive Desk Companion, Focus Instrument & Two-Way Aura Studio Controller
 **ESP32-C3 SuperMini · GC9A01 1.28" Round TFT · Capacitive Touch · Live Room Lighting Sync**
 
-[![Version](https://img.shields.io/badge/Version-2.1.0-00f2fe?style=for-the-badge)](./firmware/src/config.h)
+[![Version](https://img.shields.io/badge/Version-2.2.0-00f2fe?style=for-the-badge)](./firmware/src/config.h)
 [![Platform](https://img.shields.io/badge/Platform-ESP32--C3%20SuperMini-38bdf8?style=for-the-badge)](https://platformio.org/)
 [![Display](https://img.shields.io/badge/Display-GC9A01%20240x240-f59e0b?style=for-the-badge)](https://github.com/moononournation/Arduino_GFX)
 [![Aura Sync](https://img.shields.io/badge/Room%20Sync-The%20Aura%20Studio-ec4899?style=for-the-badge)](https://github.com/Sandeep271958/The_Aura_Studio)
@@ -102,6 +102,11 @@ Smart Bunny maintains a **persistent, bidirectional RFC 6455 WebSocket connectio
 - **Multi-Protocol Breathing Pacer**: `BOX 4-4-4-4`, `RELAX 4-7-8`, and `COHERENT 5-5` with layered cosine-eased halo rings.
 - **Round-Display Transitions & Guidance**: Zero-extra-RAM radial iris sweep + spring slide-in between pages, curved 8-segment top-bezel breadcrumb arc, and live hold-preview pills (`NEXT: CLOCK`, `3s: ROOM POWER`, etc.) so no button combos need to be memorized.
 - **Smart Desk Ergonomics**: Perceptual gamma-curved smooth backlight fading, idle-to-Sleepy dimming (5 min), Night Mode window (default `23:00–07:00`), non-intrusive 45-min Hydration/Stretch nudges (paused during focus sprints and night mode), and **49.7-day `uint32_t millis()` rollover safety** throughout.
+
+### 5. Dual-Mode Wireless OTA & Rollback Safety
+- **Always-On `ArduinoOTA`** (`smart-bunny.local:3232`): Update straight from PlatformIO (`pio run -e esp32c3_ota -t upload`) with a **live circular progress ring** on the GC9A01 display (background Aura/Weather traffic pauses automatically during flash writes). Optional password via `ota pass <secret>` or `secrets.h`.
+- **Browser Drag-and-Drop Web OTA (`/update`)**: Open `http://smart-bunny.local/update` (via `otaweb` CLI command) or `http://192.168.4.1/update` inside the **`Smart-Bunny-Setup`** portal—zero continuous DRAM overhead during normal operation.
+- **Hardware Rollback Protection (`verifyRollbackLater`)**: Dual `1.9 MB` app partitions (`app0` / `app1` in `min_spiffs.csv`). New OTA images stay pending until `setup()` and display initialization complete cleanly; if a future bad image crashes on boot, the bootloader automatically rolls back to the previous working slot.
 
 ---
 
@@ -215,6 +220,8 @@ Copy [firmware/src/secrets.example.h](./firmware/src/secrets.example.h) to `firm
 | `aura bri <0..100>` / `aura contrast <-50..50>` | Adjust room brightness or desk-vs-corner balance |
 | `scene <preset_id>` | Push any of the 21 Aura Studio scenes immediately |
 | `setup` / `reset` | Launch captive portal / factory-reset NVS configuration |
+| `ota` / `ota pass <pw\|off>` | Check active OTA partition & status / set optional ArduinoOTA password |
+| `otaweb` | Enter browser drag-and-drop `/update` Web OTA mode |
 
 ---
 
@@ -236,11 +243,15 @@ python3 test/mock_aura_e2e.py
 ```
 Compiles a real C++ POSIX TCP client using `src/net/ws_protocol.h` and `src/types.h` against a Python mock of `The Aura Studio`'s `/ws` contract (initial 4-stop gradient state push, server `Ping → masked Pong`, simulated external phone dashboard preset change, bidirectional `tokyo-dusk` / brightness / contrast round-trips with server echo, abrupt hub restart & auto-reconnect, and `getState` keepalive).
 
-### 3. Build & Flash Firmware (PlatformIO)
+### 3. Build & Flash Firmware (USB & Wireless OTA)
 ```bash
 cd firmware
+# First-time USB flash (power switch OFF while USB is plugged in)
 pio run -e esp32c3_supermini -t upload
 pio device monitor -b 115200
+
+# Future wireless OTA updates (once Smart Bunny is on Wi-Fi!)
+pio run -e esp32c3_ota -t upload
 ```
 
 ---
@@ -250,9 +261,10 @@ pio device monitor -b 115200
 - **Compact Canvas:** `240 × 236` RGB565 (`113,280` B, skipping 2 hidden bezel rows top & bottom) allocated before Wi-Fi initializes, over 40 MHz hardware SPI.
 - **No Hardware FPU Needed:** 130-byte Q15 sine/cosine LUT (`fastSin`/`fastCos`), integer RGB565 blending (`lerp565Int`), precomputed 60-tick analog clock coordinates, and change-guarded gamma PWM backlight writes.
 - **Zero Heap Churn in `loop()`:** Fixed 24-slot particle pool, static 2 KB `WsFrameDecoder` buffer in BSS, mutex-protected stack snapshots for tear-free UI rendering, and `vTaskDelay` frame pacing so the Wi-Fi task never starves.
-- **Actual v2.1.0 ESP32-C3 Build Size:**
-  - **RAM:** `46,072` / `327,680` B (`14.1%`)
-  - **Flash:** `1,616,633` / `1,966,080` B (`82.2%`)
+- **Actual v2.2.0 ESP32-C3 Build & Live Chip Footprint:**
+  - **RAM (static):** `48,536` / `327,680` B (`14.8%`)
+  - **Flash (per OTA slot):** `1,675,969` / `1,966,080` B (`85.2%`, **290 KB free** per slot)
+  - **Live Free Heap (after `113 KB` canvas & init):** **`134,816` B** (`106,484` B max contiguous block)
 
 ---
 
@@ -282,7 +294,8 @@ Smart_Bunny/
 │   │   ├── net/
 │   │   │   ├── ws_protocol.h        # Pure C++ RFC 6455 codec & reconnect backoff
 │   │   │   ├── net_manager.*        # Persistent two-way WS, mDNS + IP cache, Open-Meteo/OWM
-│   │   │   └── setup_portal.*       # On-demand SoftAP captive portal with Wi-Fi scan
+│   │   │   ├── ota_manager.*        # Always-on ArduinoOTA + rollback verification + UI
+│   │   │   └── setup_portal.*       # SoftAP captive portal + /update Web OTA uploader
 │   │   └── cli/
 │   │       └── serial_cli.*         # 115200-baud configuration & diagnostics CLI
 │   └── test/

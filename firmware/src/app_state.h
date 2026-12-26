@@ -23,6 +23,9 @@ struct AppConfig {
     bool auraAutoPomodoro = true;   // Auto-push Deep Focus / Rest Break scenes to Aura Studio
     bool auraMirrorTheme = false;   // Dynamically tint dark themes with live room desk/bulb glow
 
+    // Optional ArduinoOTA password (empty = open LAN on smart-bunny.local:3232)
+    char otaPass[32] = "";
+
     // Optional behind-case capacitive touch sensor (TTP223 on non-strapping GPIO 7)
     bool touchEnabled = DEFAULT_TOUCH_ENABLED;
     uint8_t touchPin = DEFAULT_TOUCH_PIN;
@@ -128,6 +131,7 @@ public:
     void saveOwm();
     void saveTz();
     void saveAura();
+    void saveOta();
     void saveTouch();
     void saveUi();
     void saveNight();
