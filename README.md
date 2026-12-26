@@ -5,7 +5,7 @@
 ### Expressive Desk Companion, Focus Instrument & Two-Way Aura Studio Controller
 **ESP32-C3 SuperMini · GC9A01 1.28" Round TFT · Capacitive Touch · Live Room Lighting Sync**
 
-[![Version](https://img.shields.io/badge/Version-2.2.0-00f2fe?style=for-the-badge)](./firmware/src/config.h)
+[![Version](https://img.shields.io/badge/Version-2.2.1-00f2fe?style=for-the-badge)](./firmware/src/config.h)
 [![Platform](https://img.shields.io/badge/Platform-ESP32--C3%20SuperMini-38bdf8?style=for-the-badge)](https://platformio.org/)
 [![Display](https://img.shields.io/badge/Display-GC9A01%20240x240-f59e0b?style=for-the-badge)](https://github.com/moononournation/Arduino_GFX)
 [![Aura Sync](https://img.shields.io/badge/Room%20Sync-The%20Aura%20Studio-ec4899?style=for-the-badge)](https://github.com/Sandeep271958/The_Aura_Studio)
@@ -261,10 +261,11 @@ pio run -e esp32c3_ota -t upload
 - **Compact Canvas:** `240 × 236` RGB565 (`113,280` B, skipping 2 hidden bezel rows top & bottom) allocated before Wi-Fi initializes, over 40 MHz hardware SPI.
 - **No Hardware FPU Needed:** 130-byte Q15 sine/cosine LUT (`fastSin`/`fastCos`), integer RGB565 blending (`lerp565Int`), precomputed 60-tick analog clock coordinates, and change-guarded gamma PWM backlight writes.
 - **Zero Heap Churn in `loop()`:** Fixed 24-slot particle pool, static 2 KB `WsFrameDecoder` buffer in BSS, mutex-protected stack snapshots for tear-free UI rendering, and `vTaskDelay` frame pacing so the Wi-Fi task never starves.
-- **Actual v2.2.0 ESP32-C3 Build & Live Chip Footprint:**
+- **Actual v2.2.1 ESP32-C3 Build & Live Chip Footprint:**
   - **RAM (static):** `48,536` / `327,680` B (`14.8%`)
-  - **Flash (per OTA slot):** `1,675,969` / `1,966,080` B (`85.2%`, **290 KB free** per slot)
-  - **Live Free Heap (after `113 KB` canvas & init):** **`134,816` B** (`106,484` B max contiguous block)
+  - **Flash (per OTA slot):** `1,676,003` / `1,966,080` B (`85.2%`, **290 KB free** per slot)
+  - **Live Free Heap (pre-Wi-Fi, after `113 KB` canvas):** **`134,816` B** (`106,484` B max contiguous block)
+  - **Live Free Heap (Wi-Fi STA + mDNS + `ArduinoOTA` active):** **`59,676` B** (`34,804` B max contiguous block)
 
 ---
 
