@@ -42,13 +42,17 @@ void NetManager::applyTimezone() {
 
 void NetManager::start() {
     if (_started) return;
-    _started = true;
 
     if (!AppState.cfg.wifiSsid[0]) {
-        Serial.println("[NET] No WiFi SSID configured. Clock/weather/Aura offline.");
+        static bool sLoggedEmpty = false;
+        if (!sLoggedEmpty) {
+            sLoggedEmpty = true;
+            Serial.println("[NET] No WiFi SSID configured. Clock/weather/Aura offline.");
+        }
         return;
     }
 
+    _started = true;
     Serial.printf("[NET] Starting WiFi STA -> '%s' (free heap %lu)\n",
                   AppState.cfg.wifiSsid, static_cast<unsigned long>(ESP.getFreeHeap()));
     WiFi.mode(WIFI_STA);
