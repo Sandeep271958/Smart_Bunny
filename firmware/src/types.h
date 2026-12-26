@@ -482,6 +482,121 @@ private:
 };
 
 // =============================================================================
+// STEREO DUAL-TOUCH COORDINATOR (Optional 2x TTP223: Left GPIO 7 + Right GPIO 20)
+// Detects directional petting swipes (L->R / R->L), simultaneous both-tap,
+// two-handed cheek-squish cuddle hug, and 2.8s goodnight hold while cleanly
+// suppressing conflicting single-pad events.
+// =============================================================================
+enum class StereoTouchEvent : uint8_t {
+    NONE = 0,
+    STROKE_LR,       // Glide Left -> Right (head-pat / next scene / next theme)
+    STROKE_RL,       // Glide Right -> Left (head-pat / prev scene / prev theme)
+    BOTH_TAP,        // Tap both pads together (room power / toggle)
+    BOTH_HOLD_START, // Cup both cheeks (two-handed cuddle hug!)
+    BOTH_HOLD_LONG,  // Hold both >= 2.8s (goodnight tuck-in / power)
+    BOTH_HOLD_END    // Released cheek hug
+};
+
+class DualTouchCoordinator {
+public:
+    static constexpr uint32_t STROKE_WINDOW_MS = 650;
+    static constexpr uint32_t BOTH_HOLD_MS     = 450;
+    static constexpr uint32_t BOTH_LONG_MS     = 2800;
+    static constexpr uint32_t SUPPRESS_MS      = 420;
+
+    void reset() {
+        _prevL = false; _prevR = false;
+        _lastLRelMs = 0; _lastRRelMs = 0;
+        _hasLRel = false; _hasRRel = false;
+        _bothActive = false; _bothStartMs = 0;
+        _bothHoldFired = false; _bothLongFired = false;
+        _suppressUntilMs = 0;
+    }
+
+    StereoTouchEvent update(bool leftActive, bool rightActive, uint32_t nowMs) {
+        StereoTouchEvent ev = StereoTouchEvent::NONE;
+        bool lRise = leftActive && !_prevL;
+        bool rRise = rightActive && !_prevR;
+        bool lFall = !leftActive && _prevL;
+        bool rFall = !rightActive && _prevR;
+
+        // 1. Both pads pressed together -> cheek-squish hug or both-tap!
+        if (leftActive && rightActive) {
+            _hasLRel = false;
+            _hasRRel = false;
+            if (!_bothActive) {
+                _bothActive = true;
+                _bothStartMs = nowMs;
+                _bothHoldFired = false;
+                _bothLongFired = false;
+            } else {
+                uint32_t held = elapsedMs(nowMs, _bothStartMs);
+                if (!_bothHoldFired && held >= BOTH_HOLD_MS) {
+                    _bothHoldFired = true;
+                    ev = StereoTouchEvent::BOTH_HOLD_START;
+                } else if (_bothHoldFired && !_bothLongFired && held >= BOTH_LONG_MS) {
+                    _bothLongFired = true;
+                    ev = StereoTouchEvent::BOTH_HOLD_LONG;
+                }
+            }
+            _suppressUntilMs = nowMs + SUPPRESS_MS;
+        } else if (_bothActive) {
+            // Leaving simultaneous touch
+            _bothActive = false;
+            if (_bothHoldFired) {
+                ev = StereoTouchEvent::BOTH_HOLD_END;
+            } else {
+                ev = StereoTouchEvent::BOTH_TAP;
+            }
+            _bothHoldFired = false;
+            _bothLongFired = false;
+            _hasLRel = false;
+            _hasRRel = false;
+            _suppressUntilMs = nowMs + SUPPRESS_MS;
+        } else {
+            // 2. Directional swipe (release of one pad followed quickly by rise of the other)
+            if (lRise && _hasRRel && elapsedMs(nowMs, _lastRRelMs) <= STROKE_WINDOW_MS) {
+                _hasRRel = false;
+                _suppressUntilMs = nowMs + SUPPRESS_MS;
+                ev = StereoTouchEvent::STROKE_RL;
+            } else if (rRise && _hasLRel && elapsedMs(nowMs, _lastLRelMs) <= STROKE_WINDOW_MS) {
+                _hasLRel = false;
+                _suppressUntilMs = nowMs + SUPPRESS_MS;
+                ev = StereoTouchEvent::STROKE_LR;
+            }
+
+            if (lFall) { _hasLRel = true; _lastLRelMs = nowMs; }
+            if (rFall) { _hasRRel = true; _lastRRelMs = nowMs; }
+            if (_hasLRel && elapsedMs(nowMs, _lastLRelMs) > STROKE_WINDOW_MS) _hasLRel = false;
+            if (_hasRRel && elapsedMs(nowMs, _lastRRelMs) > STROKE_WINDOW_MS) _hasRRel = false;
+        }
+
+        _prevL = leftActive;
+        _prevR = rightActive;
+        return ev;
+    }
+
+    bool shouldSuppressSingleTap(uint32_t nowMs) const {
+        return _bothActive || static_cast<int32_t>(_suppressUntilMs - nowMs) > 0;
+    }
+
+    bool isBothHolding() const { return _bothActive && _bothHoldFired; }
+
+private:
+    bool _prevL = false;
+    bool _prevR = false;
+    bool _hasLRel = false;
+    bool _hasRRel = false;
+    uint32_t _lastLRelMs = 0;
+    uint32_t _lastRRelMs = 0;
+    bool _bothActive = false;
+    uint32_t _bothStartMs = 0;
+    bool _bothHoldFired = false;
+    bool _bothLongFired = false;
+    uint32_t _suppressUntilMs = 0;
+};
+
+// =============================================================================
 // ROUND-DISPLAY MODE GUIDANCE & ZERO-EXTRA-RAM PAGE TRANSITION ENGINE
 // =============================================================================
 inline int modePageIndex(AppMode m) {

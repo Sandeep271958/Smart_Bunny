@@ -548,8 +548,45 @@ static void testHyderabadDefaultAndZeroCoords() {
     std::cout << "[PASS] Weather labels, WMO helpers & CCT Kelvin->RGB565 verified\n";
 }
 
+static void testDualTouchCoordinator() {
+    DualTouchCoordinator dt;
+    dt.reset();
+
+    // 1. Left -> Right petting swipe (STROKE_LR)
+    assert(dt.update(true, false, 100) == StereoTouchEvent::NONE);
+    assert(dt.update(false, false, 220) == StereoTouchEvent::NONE);
+    assert(dt.update(false, true, 420) == StereoTouchEvent::STROKE_LR);
+    assert(dt.shouldSuppressSingleTap(500) == true);
+    dt.update(false, false, 520);
+
+    // 2. Right -> Left petting swipe (STROKE_RL)
+    assert(dt.update(false, true, 1200) == StereoTouchEvent::NONE);
+    assert(dt.update(false, false, 1300) == StereoTouchEvent::NONE);
+    assert(dt.update(true, false, 1500) == StereoTouchEvent::STROKE_RL);
+    dt.update(false, false, 1600);
+
+    // 3. Simultaneous quick tap on both cheeks -> BOTH_TAP
+    assert(dt.update(true, true, 2400) == StereoTouchEvent::NONE);
+    assert(dt.update(false, false, 2550) == StereoTouchEvent::BOTH_TAP);
+
+    // 4. Two-handed cheek-squish hug -> BOTH_HOLD_START -> BOTH_HOLD_LONG -> BOTH_HOLD_END
+    assert(dt.update(true, true, 3500) == StereoTouchEvent::NONE);
+    assert(dt.update(true, true, 3960) == StereoTouchEvent::BOTH_HOLD_START);
+    assert(dt.isBothHolding() == true);
+    assert(dt.update(true, true, 6320) == StereoTouchEvent::BOTH_HOLD_LONG);
+    assert(dt.update(false, true, 6400) == StereoTouchEvent::BOTH_HOLD_END);
+    assert(dt.isBothHolding() == false);
+
+    // 5. Slow gap beyond 650ms does NOT falsely trigger swipe
+    dt.update(false, false, 7000);
+    dt.update(true, false, 7100);
+    dt.update(false, false, 7200);
+    assert(dt.update(false, true, 8100) == StereoTouchEvent::NONE);
+    std::cout << "[PASS] DualTouchCoordinator (STROKE_LR/RL, BOTH_TAP, cheek-squish hug & suppression) verified\n";
+}
+
 int main() {
-    std::cout << "=== Smart Bunny v2.1 Host Simulation Test Suite ===\n";
+    std::cout << "=== Smart Bunny v2.3 Host Simulation Test Suite ===\n";
     testFastTrigLut();
     testSpringDamperConvergence();
     testLargeDtStability();
@@ -568,6 +605,7 @@ int main() {
     testPageTransitionsAndModeGuidance();
     testRoundDisplaySafeZoneGeometry();
     testHyderabadDefaultAndZeroCoords();
-    std::cout << "ALL 18 TEST SUITES PASSED!\n";
+    testDualTouchCoordinator();
+    std::cout << "ALL 19 TEST SUITES PASSED!\n";
     return 0;
 }

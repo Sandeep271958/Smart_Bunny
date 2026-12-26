@@ -26,10 +26,13 @@ struct AppConfig {
     // Optional ArduinoOTA password (empty = open LAN on smart-bunny.local:3232)
     char otaPass[32] = "";
 
-    // Optional behind-case capacitive touch sensor (TTP223 on non-strapping GPIO 7)
+    // Optional behind-case capacitive touch sensors (1x or 2x TTP223 modules)
     bool touchEnabled = DEFAULT_TOUCH_ENABLED;
     uint8_t touchPin = DEFAULT_TOUCH_PIN;
     bool touchActiveHigh = DEFAULT_TOUCH_ACTIVE_HIGH;
+    bool touch2Enabled = DEFAULT_TOUCH2_ENABLED;
+    uint8_t touch2Pin = DEFAULT_TOUCH2_PIN;
+    bool touch2ActiveHigh = DEFAULT_TOUCH2_ACTIVE_HIGH;
 
     uint8_t themeIndex = 0;         // ThemeId::OBSIDIAN
     uint8_t exprIndex = 0;

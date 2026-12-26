@@ -53,6 +53,8 @@ static EyePhysics eyes;
 static ParticleSystem particles;
 static ButtonFsm btnFsm;
 static TouchFsm touchFsm;
+static TouchFsm touchFsm2;
+static DualTouchCoordinator dualTouch;
 static PageTransition pageTrans;
 static PomodoroState pomo;
 static TimerState timerSt;
@@ -77,9 +79,11 @@ static uint32_t hydrateToastUntilMs = 0;
 static bool hydrateIsStretch = false;
 static bool sleepingByIdle = false;
 
-// Touch peek toast (Weather + Aura room status) & soothing cuddle state
+// Touch peek toast (Weather + Aura room status) & soothing cuddle / cheek-hug state
 static uint32_t peekToastUntilMs = 0;
+static uint8_t peekMode = 0; // 0=both, 1=weather only, 2=aura only
 static bool cuddling = false;
+static bool hugging = false;
 static uint32_t lastCuddleHeartMs = 0;
 
 // Smooth theme cross-fade state
@@ -216,6 +220,122 @@ static void triggerYawnReaction() {
     faceBadgeUntilMs = now + 1800;
 }
 
+static void triggerHugReaction() {
+    uint32_t now = millis();
+    sleepingByIdle = false;
+    lastActivityMs = now;
+    recordPetBond();
+    eyes.triggerPet(now);
+    eyes.triggerSquash(0.14f);
+    setExpr(static_cast<int>(ExprId::LOVE), false, false);
+    particles.burstHearts(0, -4, 10);
+    flashConfirmRing(activeRenderTheme.heart, 900);
+}
+
+static void stepAuraBrightness(int delta, const AuraState& auraSnap, const ColorTheme& th) {
+    int next = (auraSnap.masterOn ? static_cast<int>(auraSnap.masterBri) : 0) + delta;
+    if (next < 0) next = 0;
+    if (next > 100) next = 100;
+    Net.requestAuraBrightness(static_cast<uint8_t>(next));
+    flashConfirmRing(next > 0 ? th.accent : th.muted, 420);
+}
+
+static void stepAuraContrast(int delta, const AuraState& auraSnap, const ColorTheme& th) {
+    int next = static_cast<int>(auraSnap.contrastRatio) + delta;
+    if (next < -50) next = -50;
+    if (next > 50) next = 50;
+    Net.requestAuraContrast(static_cast<int8_t>(next));
+    flashConfirmRing(th.accent2, 420);
+}
+
+// Side-aware affectionate reaction: side = -1 (Left GPIO 7), +1 (Right GPIO 20), 0 (Single/Center)
+static void triggerSidePat(int side, uint32_t now) {
+    sleepingByIdle = false;
+    lastActivityMs = now;
+    if (side != 0) {
+        eyes.setTargetGaze(static_cast<float>(side) * 11.5f, -1.5f);
+        eyes.triggerTilt(static_cast<float>(side) * 9.5f, static_cast<float>(side) * 0.6f);
+        eyes.triggerSniffBurst(now, 3, 1.2f);
+        eyes.triggerBlink(now, true, false);
+        eyes.triggerSquash(0.08f);
+        particles.burstSparkles(static_cast<float>(side) * 44.0f, 8.0f, 5);
+        recordPetBond();
+    } else {
+        triggerPetReaction();
+    }
+}
+
+static void pushAuraScene(int idx);
+static void toggleAuraMasterPower(const AuraState& auraSnap);
+static void setMode(AppMode m);
+
+static void handleStereoTouchEvent(StereoTouchEvent sev, uint32_t now, const AuraState& auraSnap, const ColorTheme& th) {
+    if (sev == StereoTouchEvent::NONE) return;
+    lastActivityMs = now;
+
+    if (sleepingByIdle && mode == AppMode::FACES) {
+        sleepingByIdle = false;
+        setExpr(static_cast<int>(ExprId::HAPPY), false, false);
+        eyes.triggerSniffBurst(now, 3, 1.25f);
+        return;
+    }
+
+    switch (sev) {
+        case StereoTouchEvent::STROKE_LR:
+        case StereoTouchEvent::STROKE_RL: {
+            int dir = (sev == StereoTouchEvent::STROKE_LR) ? 1 : -1;
+            if (mode == AppMode::FACES) {
+                recordPetBond();
+                eyes.triggerTilt(static_cast<float>(dir) * 8.0f, static_cast<float>(dir) * 0.5f);
+                eyes.triggerBlink(now, true, false);
+                eyes.triggerHop(0.75f);
+                particles.burstSparkles(static_cast<float>(dir) * 20.0f, -24.0f, 7);
+                particles.burstHearts(0, -10, 3);
+                flashConfirmRing(th.blush, 500);
+            } else if (mode == AppMode::AURA || mode == AppMode::CLOCK) {
+                pushAuraScene(auraSelectedIdx + dir);
+            } else if (mode == AppMode::THEME) {
+                setThemeIdx(AppState.cfg.themeIndex + dir, true);
+            } else if (mode == AppMode::FOCUS) {
+                particles.burstSparkles(0, -28, 6);
+            }
+            break;
+        }
+        case StereoTouchEvent::BOTH_TAP:
+            if (mode == AppMode::FACES) triggerHugReaction();
+            else if (mode == AppMode::AURA || mode == AppMode::CLOCK) toggleAuraMasterPower(auraSnap);
+            else if (mode == AppMode::TIMER_DONE) setMode(AppMode::FACES);
+            break;
+        case StereoTouchEvent::BOTH_HOLD_START:
+            cuddling = true;
+            hugging = true;
+            lastCuddleHeartMs = now;
+            eyes.triggerSquash(0.14f);
+            eyes.triggerBlink(now, true, false);
+            recordPetBond();
+            break;
+        case StereoTouchEvent::BOTH_HOLD_LONG:
+            cuddling = false;
+            hugging = false;
+            if (mode == AppMode::FACES) {
+                sleepingByIdle = true;
+                switchedAtMs = now;
+                eyes.triggerYawn(now);
+                flashConfirmRing(th.muted, 700);
+            } else if (mode == AppMode::AURA || mode == AppMode::CLOCK) {
+                toggleAuraMasterPower(auraSnap);
+            }
+            break;
+        case StereoTouchEvent::BOTH_HOLD_END:
+            cuddling = false;
+            hugging = false;
+            eyes.triggerBlink(now, true, true);
+            break;
+        default:
+            break;
+    }
+}
+
 static void pushAuraScene(int idx) {
     int n = getNumAuraScenes();
     auraSelectedIdx = ((idx % n) + n) % n;
@@ -289,17 +409,17 @@ static const char* resetReasonStr() {
     }
 }
 
-static void handleTouchEvent(TouchEvent tev, uint32_t now, const AuraState& auraSnap, const ColorTheme& th) {
+static void handleTouchEvent(TouchEvent tev, int side, uint32_t now, const AuraState& auraSnap, const ColorTheme& th) {
     if (tev == TouchEvent::NONE) return;
     if (tev == TouchEvent::STUCK_RESET) {
         cuddling = false;
-        Serial.println("[TOUCH] Sensor held >15s — stuck guard tripped until released.");
+        hugging = false;
+        Serial.printf("[TOUCH%d] Sensor held >15s — stuck guard tripped until released.\n", side == 1 ? 2 : 1);
         return;
     }
 
     lastActivityMs = now;
 
-    // Gentle wake-up on pat while sleeping
     if (sleepingByIdle && mode == AppMode::FACES &&
         (tev == TouchEvent::TAP || tev == TouchEvent::DOUBLE_TAP || tev == TouchEvent::HOLD_START)) {
         sleepingByIdle = false;
@@ -309,7 +429,6 @@ static void handleTouchEvent(TouchEvent tev, uint32_t now, const AuraState& aura
         return;
     }
 
-    // Dismiss active hydration toast gently on pat
     if (isActiveWindow(now, hydrateToastUntilMs) && tev == TouchEvent::TAP) {
         hydrateToastUntilMs = 0;
         particles.burstSparkles(0, -40, 5);
@@ -321,20 +440,20 @@ static void handleTouchEvent(TouchEvent tev, uint32_t now, const AuraState& aura
         lastCuddleHeartMs = now;
         eyes.triggerBlink(now, true, false);
         eyes.triggerSniffBurst(now, 2, 0.9f);
-        if (mode == AppMode::FACES) {
-            recordPetBond();
-        }
+        if (side != 0) eyes.triggerTilt(static_cast<float>(side) * 7.5f, 0.0f);
+        if (mode == AppMode::FACES) recordPetBond();
         return;
     }
     if (tev == TouchEvent::HOLD_END) {
-        if (cuddling) {
+        if (cuddling && !hugging) {
             cuddling = false;
-            eyes.triggerBlink(now, true, true); // contented double-blink!
+            eyes.triggerBlink(now, true, true);
         }
         return;
     }
     if (tev == TouchEvent::HOLD_LONG) {
         cuddling = false;
+        hugging = false;
         if (mode == AppMode::FACES) {
             sleepingByIdle = true;
             switchedAtMs = now;
@@ -348,15 +467,14 @@ static void handleTouchEvent(TouchEvent tev, uint32_t now, const AuraState& aura
         return;
     }
 
-    // Discrete affectionate pats & quick magic-lamp controls
     switch (mode) {
         case AppMode::FACES:
             if (tev == TouchEvent::TAP) {
-                triggerPetReaction();
+                triggerSidePat(side, now);
             } else if (tev == TouchEvent::DOUBLE_TAP) {
                 recordPetBond();
                 setExpr(static_cast<int>(ExprId::LOVE), false, false);
-                particles.burstHearts(0, -4, 9);
+                particles.burstHearts(static_cast<float>(side) * 18.0f, -4, 9);
                 flashConfirmRing(th.heart, 700);
             } else if (tev == TouchEvent::TRIPLE_TAP) {
                 recordPetBond();
@@ -369,6 +487,7 @@ static void handleTouchEvent(TouchEvent tev, uint32_t now, const AuraState& aura
 
         case AppMode::CLOCK:
             if (tev == TouchEvent::TAP) {
+                peekMode = (side == -1) ? 1 : ((side == 1) ? 2 : 0);
                 peekToastUntilMs = now + TOUCH_PEEK_MS;
                 eyes.triggerBlink(now, false, false);
             } else if (tev == TouchEvent::DOUBLE_TAP) {
@@ -377,17 +496,38 @@ static void handleTouchEvent(TouchEvent tev, uint32_t now, const AuraState& aura
             break;
 
         case AppMode::FOCUS:
-            // Never accidentally pause a focus sprint on a casual pat — just cheer!
             if (tev == TouchEvent::TAP || tev == TouchEvent::DOUBLE_TAP) {
-                particles.burstSparkles(0, -28, 6);
+                particles.burstSparkles(static_cast<float>(side) * 28.0f, -28, 6);
                 flashConfirmRing(th.accent, 400);
             }
             break;
 
         case AppMode::AURA:
-            // Magic lamp interaction: pat bunny to turn room lights ON/OFF!
-            if (tev == TouchEvent::TAP || tev == TouchEvent::DOUBLE_TAP) {
+            if (side != 0 && tev == TouchEvent::TAP) {
+                if (auraSubView == AuraSubView::SCENES) pushAuraScene(auraSelectedIdx + side);
+                else if (auraSubView == AuraSubView::BRIGHTNESS) stepAuraBrightness(side * 10, auraSnap, th);
+                else if (auraSubView == AuraSubView::CONTRAST) stepAuraContrast(side * 10, auraSnap, th);
+                else toggleAuraMasterPower(auraSnap);
+            } else if (tev == TouchEvent::TAP || tev == TouchEvent::DOUBLE_TAP) {
                 toggleAuraMasterPower(auraSnap);
+            }
+            break;
+
+        case AppMode::TIMER_SET:
+            if (side != 0 && tev == TouchEvent::TAP) {
+                int opt = static_cast<int>(AppState.cfg.timerOptIdx) + side;
+                AppState.cfg.timerOptIdx = static_cast<uint8_t>(((opt % NUM_TIMER_OPTIONS) + NUM_TIMER_OPTIONS) % NUM_TIMER_OPTIONS);
+                timerSt.lastSetTapMs = now;
+                AppState.saveUi();
+            }
+            break;
+
+        case AppMode::THEME:
+            if (side != 0 && tev == TouchEvent::TAP) {
+                setThemeIdx(AppState.cfg.themeIndex + side, true);
+            } else if (tev == TouchEvent::TAP) {
+                eyes.triggerBlink(now, true, false);
+                flashConfirmRing(th.blush, 350);
             }
             break;
 
@@ -647,11 +787,11 @@ static void stepAutonomousLife(uint32_t now, ExprId activeExpr, bool isNight, co
         prevAuraPreset[sizeof(prevAuraPreset) - 1] = '\0';
     }
 
-    // 2. Continuous cozy heart stream while user rests hand behind case (cuddle!)
-    if (cuddling && elapsedMs(now, lastCuddleHeartMs) >= 520) {
+    // Continuous cozy heart stream while user cuddles or cups both cheeks!
+    if (cuddling && elapsedMs(now, lastCuddleHeartMs) >= (hugging ? 360u : 520u)) {
         lastCuddleHeartMs = now;
-        particles.burstHearts(0, 8, 2);
-        eyes.triggerSniffBurst(now, 2, 0.65f);
+        particles.burstHearts(0, 8, hugging ? 3 : 2);
+        eyes.triggerSniffBurst(now, hugging ? 3 : 2, 0.72f);
     }
 
     // 3. Autonomous idle micro-events (yawn / sniff / curious head-tilt / thunder startle)
@@ -708,9 +848,15 @@ void setup() {
     // Configure optional behind-case capacitive touch pad safely (non-strapping GPIO 7!)
     if (AppState.cfg.touchEnabled) {
         pinMode(AppState.cfg.touchPin, AppState.cfg.touchActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
-        Serial.printf("[TOUCH] Enabled on GPIO %u (%s)\n",
+        Serial.printf("[TOUCH1] Enabled on GPIO %u (%s)\n",
                       AppState.cfg.touchPin,
                       AppState.cfg.touchActiveHigh ? "active-HIGH" : "active-LOW");
+    }
+    if (AppState.cfg.touch2Enabled) {
+        pinMode(AppState.cfg.touch2Pin, AppState.cfg.touch2ActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+        Serial.printf("[TOUCH2] Stereo pad enabled on GPIO %u (%s)\n",
+                      AppState.cfg.touch2Pin,
+                      AppState.cfg.touch2ActiveHigh ? "active-HIGH" : "active-LOW");
     }
 
     themeFrom = getTheme(AppState.cfg.themeIndex);
@@ -730,6 +876,8 @@ void setup() {
     eyes.triggerSniffBurst(now + 450, 3, 1.15f);
     btnFsm.reset();
     touchFsm.reset();
+    touchFsm2.reset();
+    dualTouch.reset();
     pageTrans.trigger(now, PAGE_TRANSITION_MS, 1);
     pomoApplyPreset(pomo, AppState.cfg.pomoPreset);
 
@@ -776,10 +924,27 @@ void loop() {
     eyes.setPressAnticipation(btnFsm.isPressed() || cuddling);
     handleButtonEvent(ev, now, auraSnap, activeRenderTheme);
 
-    if (AppState.cfg.touchEnabled) {
-        bool rawTouch = (digitalRead(AppState.cfg.touchPin) == HIGH);
-        TouchEvent tev = touchFsm.update(rawTouch, AppState.cfg.touchActiveHigh, now);
-        handleTouchEvent(tev, now, auraSnap, activeRenderTheme);
+    if (AppState.cfg.touchEnabled || AppState.cfg.touch2Enabled) {
+        bool raw1 = AppState.cfg.touchEnabled ? (digitalRead(AppState.cfg.touchPin) == HIGH) : false;
+        bool raw2 = AppState.cfg.touch2Enabled ? (digitalRead(AppState.cfg.touch2Pin) == HIGH) : false;
+        TouchEvent tev1 = AppState.cfg.touchEnabled
+            ? touchFsm.update(raw1, AppState.cfg.touchActiveHigh, now) : TouchEvent::NONE;
+        TouchEvent tev2 = AppState.cfg.touch2Enabled
+            ? touchFsm2.update(raw2, AppState.cfg.touch2ActiveHigh, now) : TouchEvent::NONE;
+
+        if (AppState.cfg.touchEnabled && AppState.cfg.touch2Enabled) {
+            StereoTouchEvent sev = dualTouch.update(touchFsm.isTouched(), touchFsm2.isTouched(), now);
+            handleStereoTouchEvent(sev, now, auraSnap, activeRenderTheme);
+            if (!dualTouch.shouldSuppressSingleTap(now) ||
+                tev1 == TouchEvent::STUCK_RESET || tev2 == TouchEvent::STUCK_RESET) {
+                handleTouchEvent(tev1, -1, now, auraSnap, activeRenderTheme);
+                handleTouchEvent(tev2,  1, now, auraSnap, activeRenderTheme);
+            }
+        } else if (AppState.cfg.touchEnabled) {
+            handleTouchEvent(tev1, 0, now, auraSnap, activeRenderTheme);
+        } else {
+            handleTouchEvent(tev2, 0, now, auraSnap, activeRenderTheme);
+        }
     }
 
     CliCallbacks cb = {
@@ -790,6 +955,7 @@ void loop() {
         triggerPetReaction,
         triggerBoopReaction,
         triggerYawnReaction,
+        triggerHugReaction,
         runSetupPortalBlocking,
         runWebOtaBlocking
     };
@@ -961,18 +1127,22 @@ void loop() {
     // Touch peek overlay on Clock (compact so it stays safely inside round 240x240 bezel!)
     if (isActiveWindow(now, peekToastUntilMs)) {
         char peek[32];
-        if (wxSnap.valid && auraSnap.online) {
+        bool wantWx = (peekMode == 0 || peekMode == 1);
+        bool wantAura = (peekMode == 0 || peekMode == 2);
+        if (wantWx && wantAura && wxSnap.valid && auraSnap.online) {
             snprintf(peek, sizeof(peek), "%dC %.6s | %s %u%%",
                      static_cast<int>(lroundf(wxSnap.tempC)),
                      wxSnap.label[0] ? wxSnap.label : "",
                      auraSnap.masterOn ? "ON" : "OFF",
                      auraSnap.masterBri);
-        } else if (wxSnap.valid) {
+        } else if (wantWx && wxSnap.valid) {
             snprintf(peek, sizeof(peek), "%.9s %dC %.6s",
                      AppState.cfg.cityName, static_cast<int>(lroundf(wxSnap.tempC)), wxSnap.label);
-        } else if (auraSnap.online) {
+        } else if (wantAura && auraSnap.online) {
             snprintf(peek, sizeof(peek), "AURA %s %u%%",
                      auraSnap.masterOn ? "ON" : "OFF", auraSnap.masterBri);
+        } else if (wantAura && !wantWx) {
+            snprintf(peek, sizeof(peek), "AURA OFFLINE");
         } else {
             snprintf(peek, sizeof(peek), "%.9s | OFFLINE", AppState.cfg.cityName);
         }

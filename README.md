@@ -5,7 +5,7 @@
 ### Expressive Desk Companion, Focus Instrument & Two-Way Aura Studio Controller
 **ESP32-C3 SuperMini · GC9A01 1.28" Round TFT · Capacitive Touch · Live Room Lighting Sync**
 
-[![Version](https://img.shields.io/badge/Version-2.2.1-00f2fe?style=for-the-badge)](./firmware/src/config.h)
+[![Version](https://img.shields.io/badge/Version-2.3.0-00f2fe?style=for-the-badge)](./firmware/src/config.h)
 [![Platform](https://img.shields.io/badge/Platform-ESP32--C3%20SuperMini-38bdf8?style=for-the-badge)](https://platformio.org/)
 [![Display](https://img.shields.io/badge/Display-GC9A01%20240x240-f59e0b?style=for-the-badge)](https://github.com/moononournation/Arduino_GFX)
 [![Aura Sync](https://img.shields.io/badge/Room%20Sync-The%20Aura%20Studio-ec4899?style=for-the-badge)](https://github.com/Sandeep271958/The_Aura_Studio)
@@ -18,7 +18,7 @@
 - A **naturally inspired multi-spring leporine physics engine** (cute, responsive, zero-heap, optimized for RISC-V without a hardware FPU)
 - **Persistent two-way WebSocket synchronization** with **[The Aura Studio](https://github.com/Sandeep271958/The_Aura_Studio)** smart lighting hub (`ws://aura-hub.local/ws`)
 - **Daily productivity tools** (Pomodoro focus cycles with automatic lighting sync, quick countdown timer, lap stopwatch, multi-protocol breathing pacer, and NTP/weather clocks pre-seeded for **Hyderabad — Aparna Zenon**)
-- **Multi-gesture single-button UI** with smooth round-display transitions, live hold-guidance overlays, and optional **behind-the-case capacitive touch petting** (`TTP223` on non-strapping `GPIO 7`)
+- **Multi-gesture single-button UI** with smooth round-display transitions, live hold-guidance overlays, and optional **1× or 2× behind-the-case capacitive touch sensors** (`TTP223` on `GPIO 7` + optional stereo pad on `GPIO 20 / RX`)
 
 ---
 
@@ -118,7 +118,8 @@ Smart Bunny maintains a **persistent, bidirectional RFC 6455 WebSocket connectio
 | MCU | ESP32-C3 SuperMini (4 MB flash, no PSRAM) |
 | Display | GC9A01 1.28" round IPS TFT (240×240, SPI) |
 | Tactile Button | 6×6 mm momentary button (mounted at top of head) |
-| Optional Touch Sensor | `TTP223` capacitive touch module (mounts flat behind 2–3 mm PLA wall) |
+| Optional Touch Sensor #1 | `TTP223` #1 (Left cheek / Top head) | Mounts flat behind 2–3 mm PLA wall |
+| Optional Touch Sensor #2 | `TTP223` #2 (Right cheek, stereo!) | Optional if space permits (keep pads **≥ 20 mm apart**) |
 | Charger & Power | TP4056 USB-C protected module + 3.7 V LiPo (≤ 5 mm thick) + SS12D00 slide switch |
 
 ### Pin Mapping
@@ -130,7 +131,8 @@ Smart Bunny maintains a **persistent, bidirectional RFC 6455 WebSocket connectio
 | GC9A01 TFT | `BLK` | `GPIO 3` | Gamma-curved PWM backlight |
 | Head Button | Leg 1 / Leg 2 | `GPIO 0` / `GND` | Internal pull-up, active LOW |
 | On-board `BOOT` | Built-in | `GPIO 9` | Secondary redundant button |
-| Optional `TTP223` Touch | `SIG` / `VCC` / `GND` | **`GPIO 7`** / `3V3` / `GND` | **Non-strapping pin** (safe on boot). Enable via `touch on` or setup portal. |
+| Optional `TTP223` #1 (Left/Top) | `SIG` / `VCC` / `GND` | **`GPIO 7`** / `3V3` / `GND` | **Non-strapping pin** (safe on boot). Enable via `touch on` or setup portal. |
+| Optional `TTP223` #2 (Right Stereo) | `SIG` / `VCC` / `GND` | **`GPIO 20` (`RX`)** / `3V3` / `GND` | Unused with USB-CDC. **Do NOT use `GPIO 21 (TX)`** or strapping pins `2/8/9`. Enable via `touch2 on`. |
 | Power | TP4056 `OUT+` / `OUT−` | Switch → `5V` / `GND` | LiPo connects to `B+` / `B−` |
 
 ```text
@@ -141,13 +143,20 @@ Smart Bunny maintains a **persistent, bidirectional RFC 6455 WebSocket connectio
   | SCL (SCK)        |----->| GPIO 4          |      +--------------------+
   | SDA (MOSI)       |----->| GPIO 6          |      | Optional TTP223    |
   | RES (RST)        |----->| GPIO 1          |<-----| SIG: GPIO 7        |
-  | DC               |----->| GPIO 5          |      | VCC: 3V3, GND: GND |
-  | CS               |----->| GPIO 10         |      +--------------------+
-  | BLK (Backlight)  |----->| GPIO 3 (PWM)    |      | TP4056 + LiPo      |
-  +------------------+      +-----------------+      | OUT+ -> SW -> 5V   |
+  | DC               |----->| GPIO 5          |      | #2 SIG: GPIO 20    |
+  | CS               |----->| GPIO 10         |      | Both VCC -> 3V3!   |
+  | BLK (Backlight)  |----->| GPIO 3 (PWM)    |      +--------------------+
+  +------------------+      +-----------------+      | TP4056 + LiPo      |
+                                                     | OUT+ -> SW -> 5V   |
                                                      | OUT- -> GND        |
                                                      +--------------------+
 ```
+
+> **TTP223 Hardware Tips:**
+> - **Power strictly from `3V3`**, never `5V` (ESP32-C3 GPIOs are **not** 5V-tolerant; TTP223 runs cleanly down to 2.0 V).
+> - Leave solder jumpers **`A` and `B` open** (default: active-HIGH momentary). If you bridge `A` for active-LOW, run `touch low` / `touch2 low` in Serial CLI.
+> - When mounting **2 sensors**, space the copper pads **≥ 20 mm apart** inside the shell so a single finger doesn't cross-couple both pads.
+> - Both sensors are **disabled by default** in firmware so unwired kits never trigger phantom touches.
 
 > **Safety Warning:** Slide the power switch **OFF** before connecting USB to the ESP32-C3 for flashing or Serial monitoring so USB 5 V and battery power never collide. Charge the battery via the TP4056 USB-C port.
 
@@ -172,9 +181,10 @@ Pressing down triggers instant elastic squish anticipation. Hold **~0.65 s** (cy
 | `BREATHE` | Pause / resume | Cycle `BOX 4-4-4-4` / `4-7-8` / `5-5` | Reset cycle |
 | `THEME` | Next theme (cross-fade) | Toggle Aura Mirror Theme | Toggle Night Mode |
 
-### Optional Behind-the-Case Touch Sensor (`GPIO 7`)
-Disabled by default until wired so unconnected boards never trigger phantom inputs. Enable via `touch on` in Serial CLI or in the captive setup portal:
+### Optional Behind-the-Case Touch Sensors (1× or 2× `TTP223`)
+Disabled by default until wired so unconnected boards never trigger phantom inputs.
 
+#### Single-Sensor Mode (`TTP223` #1 on `GPIO 7` — `touch on`)
 | Gesture | `FACES` | `CLOCK` | `FOCUS` | `AURA` |
 |---|---|---|---|---|
 | **Single Pat** | Pet / Boop | Peek weather & Aura status pill | Cheerful sparkle *(never pauses sprint)* | Magic-lamp Room Power ON/OFF |
@@ -183,7 +193,17 @@ Disabled by default until wired so unconnected boards never trigger phantom inpu
 | **Hold (Cuddle)** | Closed eyes, blush, purr halo & rising hearts | Cozy purr feedback | — | — |
 | **Long Hold (2.8 s)** | Tuck into cozy `SLEEPY` nap | Open `BREATHE` pacer | — | Toggle Room Power |
 
-*(Includes a 15-second stuck-sensor watchdog that safely mutes continuous accidental contact until released.)*
+#### Dual-Sensor Stereo Mode (add `TTP223` #2 on `GPIO 20 / RX` — `touch2 on`)
+| Stereo Gesture | `FACES` | `CLOCK` | `AURA` | `THEME` / `TIMER` |
+|---|---|---|---|---|
+| **Left Pat (`GPIO 7`)** | Gaze & tilt left (`-9.5°`), left sparkle | Peek **Weather** pill | Prev scene / `-10%` bri / `-10` contrast | Prev theme / shorter timer |
+| **Right Pat (`GPIO 20`)** | Gaze & tilt right (`+9.5°`), right sparkle | Peek **Aura** pill | Next scene / `+10%` bri / `+10` contrast | Next theme / longer timer |
+| **Swipe (`L→R` / `R→L`)** | Full head-pat stroke + sparkles & hearts | Next / Prev Aura scene | Next / Prev Aura scene | Next / Prev theme |
+| **Tap Both Together** | Happy Hug (`LOVE` + heart burst) | Toggle Room Power | Toggle Room Power | — |
+| **Cup Both Cheeks (Hold)** | Two-handed **cheek-squish hug** (extra hearts!) | — | — | — |
+| **Hold Both (`2.8 s`)** | Sweet goodnight tuck-in (`SLEEPY` nap) | Toggle Room Power | Toggle Room Power | — |
+
+*(Each pad has its own independent 15-second stuck-sensor watchdog so accidental constant contact on one pad never locks out the other pad or the physical button.)*
 
 ---
 
@@ -204,10 +224,11 @@ Copy [firmware/src/secrets.example.h](./firmware/src/secrets.example.h) to `firm
 |---|---|
 | `help` / `status` / `stats` | List commands / print heap, WiFi, weather, bond, touch & live Aura telemetry |
 | `0..23` or `face <0..23>` | Jump directly to an expression (pauses auto-cycle) |
-| `pet` / `boop` / `yawn` | Trigger interactive bunny reactions |
+| `pet` / `boop` / `yawn` / `hug` | Trigger interactive bunny reactions |
 | `mode <faces\|clock\|focus\|aura\|timer\|stopwatch\|breathe\|theme>` | Jump directly to a mode |
 | `theme <0..12>` / `mirror <on\|off>` | Switch color theme / toggle live Aura Studio theme mirroring |
-| `touch <on\|off\|high\|low\|pin N>` | Configure optional capacitive touch sensor polarity & GPIO |
+| `touch <on\|off\|high\|low\|pin N>` | Configure `TTP223` #1 (Left/Top, default `GPIO 7`) |
+| `touch2 <on\|off\|high\|low\|pin N>` | Configure optional `TTP223` #2 (Right stereo, default `GPIO 20 / RX`) |
 | `wxfx <on\|off>` / `hydrate <on\|off>` | Toggle weather ambient particles / 45-min hydration nudges |
 | `breathe <box\|478\|coherent>` | Select breathing protocol and enter `BREATHE` mode |
 | `wifi <ssid> <pass>` | Save Wi-Fi credentials to NVS and reconnect |
@@ -227,7 +248,7 @@ Copy [firmware/src/secrets.example.h](./firmware/src/secrets.example.h) to `firm
 
 ## Build & Automated Verification
 
-### 1. Host Simulation Test Suite (18 Suites — No Hardware Needed)
+### 1. Host Simulation Test Suite (19 Suites — No Hardware Needed)
 ```bash
 cd firmware
 g++ -std=c++17 -Wall -Wextra -Werror -Isrc \

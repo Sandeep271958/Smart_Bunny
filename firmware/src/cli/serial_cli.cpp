@@ -17,11 +17,12 @@ static void printHelp() {
     Serial.println("  help                        Show commands");
     Serial.println("  status | stats              System, WiFi, weather, bond & Aura diagnostics");
     Serial.println("  <0..23> | face <0..23>      Show expression & pause auto cycle");
-    Serial.println("  pet | boop | yawn           Trigger cute bunny reaction!");
+    Serial.println("  pet | boop | yawn | hug     Trigger interactive bunny reactions!");
     Serial.println("  mode <faces|clock|focus|aura|timer|stopwatch|breathe|theme>");
     Serial.println("  theme <0..12>               Switch color theme");
     Serial.println("  mirror <on|off>             Live Aura Studio room-color theme mirror");
-    Serial.println("  touch <on|off|high|low|pin N>  Configure behind-case capacitive touch pad");
+    Serial.println("  touch <on|off|high|low|pin N>   Configure TTP223 #1 (Left/Top, GPIO 7)");
+    Serial.println("  touch2 <on|off|high|low|pin N>  Configure TTP223 #2 (Right, GPIO 20/RX)");
     Serial.println("  wxfx <on|off>               Toggle ambient rain/snow/sun-mote particles");
     Serial.println("  breathe <box|478|coherent>  Select breathing protocol");
     Serial.println("  wifi <ssid> <password>      Save WiFi credentials & reconnect");
@@ -95,14 +96,16 @@ static void printStatus() {
                   w.tempC, w.label, w.wmoCode,
                   w.isDay ? "day" : "night",
                   AppState.cfg.cityName, AppState.cfg.weatherLat, AppState.cfg.weatherLon);
-    Serial.printf("Focus Stats: Today=%u | Streak=%ud | Total=%lu | Pets=%lu | Happiness=%u%% | Touch: %s (GPIO %u %s)\n",
+    Serial.printf("Focus Stats: Today=%u | Streak=%ud | Total=%lu | Pets=%lu | Happiness=%u%%\n",
                   AppState.cfg.todayFocusCount, AppState.cfg.streakDays,
                   static_cast<unsigned long>(AppState.cfg.totalFocusSessions),
                   static_cast<unsigned long>(AppState.cfg.totalPets),
-                  AppState.cfg.happiness,
-                  AppState.cfg.touchEnabled ? "ON" : "OFF",
-                  AppState.cfg.touchPin,
-                  AppState.cfg.touchActiveHigh ? "active-HIGH" : "active-LOW");
+                  AppState.cfg.happiness);
+    Serial.printf("Touch1: %s (GPIO %u %s) | Touch2: %s (GPIO %u %s)\n",
+                  AppState.cfg.touchEnabled ? "ON" : "OFF", AppState.cfg.touchPin,
+                  AppState.cfg.touchActiveHigh ? "HIGH" : "LOW",
+                  AppState.cfg.touch2Enabled ? "ON" : "OFF", AppState.cfg.touch2Pin,
+                  AppState.cfg.touch2ActiveHigh ? "HIGH" : "LOW");
     printAuraStatus();
 }
 
@@ -141,6 +144,8 @@ static void handleLine(String line, const CliCallbacks& cb) {
         if (cb.triggerBoop) cb.triggerBoop();
     } else if (cmd == "yawn") {
         if (cb.triggerYawn) cb.triggerYawn();
+    } else if (cmd == "hug") {
+        if (cb.triggerHug) cb.triggerHug();
     } else if (cmd == "face") {
         int n = arg.toInt();
         if (n >= 0 && n < static_cast<int>(ExprId::EXPR_COUNT)) {
@@ -180,10 +185,34 @@ static void handleLine(String line, const CliCallbacks& cb) {
         if (AppState.cfg.touchEnabled) {
             pinMode(AppState.cfg.touchPin, AppState.cfg.touchActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
         }
-        Serial.printf("[CLI] Touch sensor: %s (GPIO %u, %s)\n",
+        Serial.printf("[CLI] Touch1 sensor: %s (GPIO %u, %s)\n",
                       AppState.cfg.touchEnabled ? "ON" : "OFF",
                       AppState.cfg.touchPin,
                       AppState.cfg.touchActiveHigh ? "active-HIGH" : "active-LOW");
+    } else if (cmd == "touch2") {
+        String low = arg; low.toLowerCase();
+        if (low == "on") AppState.cfg.touch2Enabled = true;
+        else if (low == "off") AppState.cfg.touch2Enabled = false;
+        else if (low == "high") AppState.cfg.touch2ActiveHigh = true;
+        else if (low == "low") AppState.cfg.touch2ActiveHigh = false;
+        else if (low.startsWith("pin ")) {
+            int p = low.substring(4).toInt();
+            if (p >= 0 && p <= 21 && p != TFT_SCK && p != TFT_MOSI && p != TFT_RST &&
+                p != TFT_DC && p != TFT_CS && p != TFT_BL && p != FACE_BTN && p != AppState.cfg.touchPin) {
+                AppState.cfg.touch2Pin = static_cast<uint8_t>(p);
+            } else {
+                Serial.println("[CLI] Unsafe/used GPIO! Recommended free 2nd pin: 20 (RX)");
+                return;
+            }
+        }
+        AppState.saveTouch();
+        if (AppState.cfg.touch2Enabled) {
+            pinMode(AppState.cfg.touch2Pin, AppState.cfg.touch2ActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
+        }
+        Serial.printf("[CLI] Touch2 stereo sensor: %s (GPIO %u, %s)\n",
+                      AppState.cfg.touch2Enabled ? "ON" : "OFF",
+                      AppState.cfg.touch2Pin,
+                      AppState.cfg.touch2ActiveHigh ? "active-HIGH" : "active-LOW");
     } else if (cmd == "wxfx") {
         AppState.cfg.weatherFx = (arg != "off" && arg != "0");
         AppState.saveNight();

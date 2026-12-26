@@ -5,7 +5,7 @@
 // =============================================================================
 // SMART BUNNY - FIRMWARE METADATA
 // =============================================================================
-#define SMART_BUNNY_VERSION "2.2.1"
+#define SMART_BUNNY_VERSION "2.3.0"
 #define SMART_BUNNY_HOSTNAME "smart-bunny"
 
 // =============================================================================
@@ -21,12 +21,17 @@
 #define FACE_BTN    0   // 6x6 tactile button on head -> GPIO 0 to GND (active LOW)
 #define BOOT_BTN    9   // On-board BOOT button -> GPIO 9 to GND (active LOW)
 
-// Optional capacitive touch sensor behind the case (e.g. TTP223 module).
-// GPIO 7 is a completely non-strapping, general-purpose pin on ESP32-C3 SuperMini!
-// Enable via Serial CLI `touch on` or the captive setup portal once wired.
-#define DEFAULT_TOUCH_PIN         7
-#define DEFAULT_TOUCH_ENABLED     false
-#define DEFAULT_TOUCH_ACTIVE_HIGH true
+// Optional capacitive touch sensors behind the case (1x or 2x TTP223 modules).
+// - Touch 1 (Left cheek / Forehead): GPIO 7 (non-strapping, completely free).
+// - Touch 2 (Right cheek, optional): GPIO 20 (UART0 RX, unused with USB-CDC; avoid GPIO 21 TX!).
+// Power BOTH modules strictly from 3V3 (ESP32-C3 GPIOs are NOT 5V-tolerant).
+#define DEFAULT_TOUCH_PIN          7
+#define DEFAULT_TOUCH_ENABLED      false
+#define DEFAULT_TOUCH_ACTIVE_HIGH  true
+
+#define DEFAULT_TOUCH2_PIN         20
+#define DEFAULT_TOUCH2_ENABLED     false
+#define DEFAULT_TOUCH2_ACTIVE_HIGH true
 
 // =============================================================================
 // DISPLAY CANVAS GEOMETRY (GC9A01 1.28" 240x240 Round TFT)

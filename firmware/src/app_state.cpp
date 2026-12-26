@@ -62,6 +62,9 @@ void AppStateStore::load() {
     cfg.touchEnabled = p.getBool("tchEn", DEFAULT_TOUCH_ENABLED);
     cfg.touchPin = p.getUChar("tchPin", DEFAULT_TOUCH_PIN);
     cfg.touchActiveHigh = p.getBool("tchHi", DEFAULT_TOUCH_ACTIVE_HIGH);
+    cfg.touch2Enabled = p.getBool("tch2En", DEFAULT_TOUCH2_ENABLED);
+    cfg.touch2Pin = p.getUChar("tch2Pin", DEFAULT_TOUCH2_PIN);
+    cfg.touch2ActiveHigh = p.getBool("tch2Hi", DEFAULT_TOUCH2_ACTIVE_HIGH);
 
     cfg.themeIndex = p.getUChar("theme", 0) % static_cast<uint8_t>(ThemeId::THEME_COUNT);
     cfg.exprIndex  = p.getUChar("expr", 0) % static_cast<uint8_t>(ExprId::EXPR_COUNT);
@@ -144,6 +147,9 @@ void AppStateStore::saveTouch() {
     p.putBool("tchEn", cfg.touchEnabled);
     p.putUChar("tchPin", cfg.touchPin);
     p.putBool("tchHi", cfg.touchActiveHigh);
+    p.putBool("tch2En", cfg.touch2Enabled);
+    p.putUChar("tch2Pin", cfg.touch2Pin);
+    p.putBool("tch2Hi", cfg.touch2ActiveHigh);
     p.end();
 }
 

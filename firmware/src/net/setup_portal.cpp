@@ -52,7 +52,8 @@ button.save{width:100%;margin-top:20px;padding:13px;border:none;border-radius:12
     <div class="row"><input type="checkbox" id="aen" name="aura_en" value="1" checked><label for="aen" style="margin:0;text-transform:none;letter-spacing:0">Enable Aura Studio two-way sync</label></div>
     <div class="row"><input type="checkbox" id="amir" name="aura_mir" value="1"><label for="amir" style="margin:0;text-transform:none;letter-spacing:0">Mirror room colors on dark themes</label></div>
     <div class="row"><input type="checkbox" id="wxfx" name="wxfx" value="1" checked><label for="wxfx" style="margin:0;text-transform:none;letter-spacing:0">Ambient rain/snow/sun particles</label></div>
-    <div class="row"><input type="checkbox" id="tch" name="touch_en" value="1"><label for="tch" style="margin:0;text-transform:none;letter-spacing:0">Enable behind-case touch sensor (GPIO 7)</label></div>
+    <div class="row"><input type="checkbox" id="tch" name="touch_en" value="1"><label for="tch" style="margin:0;text-transform:none;letter-spacing:0">Touch sensor #1: Left/Top (GPIO 7)</label></div>
+    <div class="row"><input type="checkbox" id="tch2" name="touch2_en" value="1"><label for="tch2" style="margin:0;text-transform:none;letter-spacing:0">Touch sensor #2: Right stereo (GPIO 20 / RX)</label></div>
     <div class="row"><input type="checkbox" id="c24h" name="c24h" value="1"><label for="c24h" style="margin:0;text-transform:none;letter-spacing:0">Use 24-hour clock</label></div>
     <button class="save" type="submit">Save &amp; Reboot Smart Bunny</button>
   </form>
@@ -79,6 +80,7 @@ fetch('/current').then(r=>r.json()).then(c=>{
   document.getElementById('amir').checked=!!c.aura_mir;
   document.getElementById('wxfx').checked=!!c.wxfx;
   document.getElementById('tch').checked=!!c.touch_en;
+  document.getElementById('tch2').checked=!!c.touch2_en;
   document.getElementById('c24h').checked=!!c.c24h;
 }).catch(()=>{});
 </script>
@@ -271,6 +273,7 @@ static void runPortalLoop(bool useStaIfConnected, bool startOnOta) {
         doc["aura_mir"] = AppState.cfg.auraMirrorTheme;
         doc["wxfx"] = AppState.cfg.weatherFx;
         doc["touch_en"] = AppState.cfg.touchEnabled;
+        doc["touch2_en"] = AppState.cfg.touch2Enabled;
         doc["c24h"] = AppState.cfg.clock24h;
         String out;
         serializeJson(doc, out);
@@ -330,6 +333,7 @@ static void runPortalLoop(bool useStaIfConnected, bool startOnOta) {
         AppState.saveAura();
 
         AppState.cfg.touchEnabled = server.hasArg("touch_en");
+        AppState.cfg.touch2Enabled = server.hasArg("touch2_en");
         AppState.saveTouch();
 
         AppState.cfg.weatherFx = server.hasArg("wxfx");

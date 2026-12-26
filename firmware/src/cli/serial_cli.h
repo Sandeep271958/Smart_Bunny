@@ -10,6 +10,7 @@ struct CliCallbacks {
     void (*triggerPet)();
     void (*triggerBoop)();
     void (*triggerYawn)();
+    void (*triggerHug)();
     void (*enterSetupPortal)();
     void (*enterWebOta)();
 };
