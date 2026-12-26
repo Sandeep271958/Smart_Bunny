@@ -33,8 +33,8 @@ public:
         _payloadLen = 0;
         _payloadPos = 0;
         _fragActive = false;
+        _fragOpcode = 0;
         _fragLen = 0;
-        _ctrlLen = 0;
         _ctrlPos = 0;
         _lastLen = 0;
     }
@@ -96,9 +96,15 @@ public:
                     }
                     return WsRxEvent::NONE;
                 }
-                if (_opcode == 0x2) { // Binary: skip cleanly
+                if (_opcode == 0x2 || (_opcode == 0x0 && _fragOpcode == 0x2)) { // Binary (incl. fragmented): skip cleanly
                     _payloadPos++;
-                    if (_payloadPos >= _payloadLen) _state = State::READ_HDR0;
+                    if (_payloadPos >= _payloadLen) {
+                        _state = State::READ_HDR0;
+                        if (_fin) {
+                            _fragActive = false;
+                            _fragOpcode = 0;
+                        }
+                    }
                     return WsRxEvent::NONE;
                 }
                 // Text / continuation reassembly
@@ -153,6 +159,7 @@ private:
         } else if (_opcode == 0x1 || _opcode == 0x2) {
             if (_fragActive) { reset(); return WsRxEvent::ERROR; }
             if (_opcode == 0x1) _fragLen = 0;
+            _fragOpcode = _opcode;
             _fragActive = !_fin;
         } else {
             reset();
@@ -163,7 +170,7 @@ private:
             reset();
             return WsRxEvent::ERROR;
         }
-        if (_opcode == 0x0 && (_fragLen + _payloadLen) > MAX_PAYLOAD) {
+        if (_opcode == 0x0 && _fragOpcode == 0x1 && (_fragLen + _payloadLen) > MAX_PAYLOAD) {
             reset();
             return WsRxEvent::ERROR;
         }
@@ -186,12 +193,16 @@ private:
 
     WsRxEvent finishData() {
         _state = State::READ_HDR0;
-        if (_opcode == 0x2) {
-            _fragActive = false;
+        if (_opcode == 0x2 || (_opcode == 0x0 && _fragOpcode == 0x2)) {
+            if (_fin) {
+                _fragActive = false;
+                _fragOpcode = 0;
+            }
             return WsRxEvent::NONE;
         }
         if (_fin) {
             _fragActive = false;
+            _fragOpcode = 0;
             _payload[_fragLen] = '\0';
             _lastLen = _fragLen;
             _fragLen = 0;
@@ -210,8 +221,8 @@ private:
     uint32_t _payloadLen = 0;
     uint32_t _payloadPos = 0;
     bool _fragActive = false;
+    uint8_t _fragOpcode = 0;
     size_t _fragLen = 0;
-    size_t _ctrlLen = 0;
     size_t _ctrlPos = 0;
     size_t _lastLen = 0;
     uint8_t _ctrlBuf[125] = {};
@@ -248,7 +259,10 @@ inline uint32_t encodeWsMaskedFrame(
 
 inline bool isHttp101Upgrade(const char* statusLine) {
     if (!statusLine) return false;
-    return (strstr(statusLine, "HTTP/1.") != nullptr && strstr(statusLine, " 101") != nullptr);
+    if (strncmp(statusLine, "HTTP/1.", 7) != 0) return false;
+    if (statusLine[7] != '0' && statusLine[7] != '1') return false;
+    if (strncmp(statusLine + 8, " 101", 4) != 0) return false;
+    return statusLine[12] == '\0' || statusLine[12] == ' ';
 }
 
 // Smart exponential reconnect backoff for Aura Hub (fast when rebooting, quiet when away)

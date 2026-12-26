@@ -118,7 +118,7 @@ void drawPomodoroScreen(const PomodoroState& ps, const AuraState& auraSnap, uint
     else snprintf(hdr, sizeof(hdr), "REST BREAK");
     Gfx::textC(hdr, SCREEN_CX, 46, 2, ringC);
 
-    if (AppState.cfg.auraEnabled && AppState.cfg.auraAutoPomodoro && auraSnap.online) {
+    if (ps.phase != PomoPhase::IDLE && AppState.cfg.auraEnabled && AppState.cfg.auraAutoPomodoro && auraSnap.online) {
         Gfx::textC(isBreak ? "ROOM: WARM BREAK" : "ROOM: DEEP FOCUS", SCREEN_CX, 66, 1,
                    isBreak ? th.accent2 : th.green);
     }

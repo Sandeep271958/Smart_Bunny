@@ -462,6 +462,9 @@ void Gfx::miniBulbOrb(int cx, int cy, int r, bool power, uint16_t bulbColor, uin
 }
 
 void Gfx::gradientBar(int x, int y, int w, int h, int r, const uint16_t* stops, int stopCount, uint16_t fallback) {
+    if (w <= 1 || h <= 0) return;
+    if (r > h / 2) r = h / 2;
+    if (r > w / 2) r = w / 2;
     if (!stops || stopCount <= 0) {
         _cv->fillRoundRect(x, y, w, h, r, fallback);
         return;
@@ -504,10 +507,10 @@ void Gfx::bipolarBar(int cx, int cy, int w, int h, int val, int minVal, int maxV
     if (val < minVal) val = minVal;
     if (val > maxVal) val = maxVal;
     int mid = (minVal + maxVal) / 2;
-    if (val < mid) {
+    if (val < mid && mid > minVal) {
         int span = ((mid - val) * (w / 2)) / (mid - minVal);
         if (span > 1) _cv->fillRoundRect(cx - span, y0, span, h, h / 2, leftC);
-    } else if (val > mid) {
+    } else if (val > mid && maxVal > mid) {
         int span = ((val - mid) * (w / 2)) / (maxVal - mid);
         if (span > 1) _cv->fillRoundRect(cx, y0, span, h, h / 2, rightC);
     }

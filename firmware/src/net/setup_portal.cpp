@@ -44,11 +44,11 @@ button.save{width:100%;margin-top:20px;padding:13px;border:none;border-radius:12
   <form method="POST" action="/save">
     <label>Discovered Networks</label>
     <select id="netSel" onchange="if(this.value)document.getElementById('ssid').value=this.value"><option value="">Tap scan or enter SSID below...</option></select>
-    <label>Wi-Fi SSID</label><input id="ssid" type="text" name="ssid" required placeholder="Your 2.4GHz Wi-Fi name">
-    <label>Wi-Fi Password</label><input type="password" name="pass" placeholder="Wi-Fi password">
-    <label>City (for Live Weather)</label><input id="city" type="text" name="city" value="Hyderabad" placeholder="e.g. Hyderabad, Bengaluru, Chennai">
-    <label>POSIX Timezone</label><input id="tz" type="text" name="tz" value="IST-5:30" placeholder="e.g. IST-5:30">
-    <label>Aura Studio Hub Host / IP</label><input id="aura" type="text" name="aura" value="aura-hub.local" placeholder="aura-hub.local or 192.168.1.x">
+    <label>Wi-Fi SSID</label><input id="ssid" type="text" name="ssid" maxlength="63" required placeholder="Your 2.4GHz Wi-Fi name">
+    <label>Wi-Fi Password</label><input type="password" name="pass" maxlength="63" placeholder="Wi-Fi password">
+    <label>City (for Live Weather)</label><input id="city" type="text" name="city" maxlength="47" value="Hyderabad" placeholder="e.g. Hyderabad, Bengaluru, Chennai">
+    <label>POSIX Timezone</label><input id="tz" type="text" name="tz" maxlength="47" value="IST-5:30" placeholder="e.g. IST-5:30">
+    <label>Aura Studio Hub Host / IP</label><input id="aura" type="text" name="aura" maxlength="63" value="aura-hub.local" placeholder="aura-hub.local or 192.168.1.x">
     <div class="row"><input type="checkbox" id="aen" name="aura_en" value="1" checked><label for="aen" style="margin:0;text-transform:none;letter-spacing:0">Enable Aura Studio two-way sync</label></div>
     <div class="row"><input type="checkbox" id="amir" name="aura_mir" value="1"><label for="amir" style="margin:0;text-transform:none;letter-spacing:0">Mirror room colors on dark themes</label></div>
     <div class="row"><input type="checkbox" id="wxfx" name="wxfx" value="1" checked><label for="wxfx" style="margin:0;text-transform:none;letter-spacing:0">Ambient rain/snow/sun particles</label></div>
@@ -124,7 +124,7 @@ button:disabled{opacity:.4;cursor:not-allowed}
   <button id="btn" disabled onclick="go()">Upload &amp; Flash OTA</button>
   <div class="barbg" id="bg"><div class="bar" id="bar"></div></div>
   <div class="st" id="st"></div>
-  <a class="back" href="/">&larr; Back to Setup</a>
+  <a class="back" href="/setup">&larr; Wi-Fi &amp; Device Settings</a>
 </div>
 <script>
 let file=null;
@@ -134,7 +134,7 @@ function go(){
   const btn=document.getElementById('btn'),bg=document.getElementById('bg'),bar=document.getElementById('bar'),st=document.getElementById('st');
   btn.disabled=true;bg.style.display='block';st.innerText='Uploading... 0%';
   const fd=new FormData();fd.append('update',file);
-  const xhr=new XMLHttpRequest();xhr.open('POST','/update',true);
+  const xhr=new XMLHttpRequest();xhr.open('POST','/update?size='+encodeURIComponent(file.size),true);
   xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded*100/e.total);bar.style.width=p+'%';st.innerText='Flashing... '+p+'%'}};
   xhr.onload=()=>{if(xhr.status===200&&xhr.responseText.indexOf('OK')>=0){bar.style.width='100%';st.style.color='#10b981';st.innerText='Complete! Rebooting Smart Bunny...'}else{st.style.color='#ef4444';st.innerText='Failed: '+xhr.responseText;btn.disabled=false}};
   xhr.onerror=()=>{st.style.color='#00f2fe';st.innerText='Upload sent — Smart Bunny is rebooting!'};
@@ -149,7 +149,14 @@ static const char kSavedHtml[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <style>body{background:#07090e;color:#f1f5f9;font-family:-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center;padding:24px}h1{color:#00f2fe;margin-bottom:8px}p{color:#94a3b8}</style>
 </head><body><div><h1>Saved!</h1><p>Smart Bunny is rebooting and connecting to your Wi-Fi now.</p></div></body></html>)rawliteral";
 
-static void drawPortalScreen(const char* hdr, const char* line1, const char* line2, const ColorTheme& th) {
+static void copyPortalStr(char* dst, size_t cap, const char* src) {
+    if (!cap) return;
+    if (!src) { dst[0] = '\0'; return; }
+    strncpy(dst, src, cap - 1);
+    dst[cap - 1] = '\0';
+}
+
+static void drawPortalScreen(const char* hdr, const char* line1, const char* line2, const char* urlLine, const ColorTheme& th) {
     auto* cv = Gfx::canvas();
     cv->fillScreen(th.bg);
     Gfx::ring(0, 360, 119, 113, th.accent);
@@ -157,65 +164,101 @@ static void drawPortalScreen(const char* hdr, const char* line1, const char* lin
     Gfx::textC(line1, SCREEN_CX, 96, 1, th.muted);
     Gfx::pillBadge(line2, SCREEN_CX, 120, 1, th.surface, th.ink, th.accent2);
     Gfx::textC("OPEN IN BROWSER:", SCREEN_CX, 154, 1, th.muted);
-    Gfx::textC(line2[0] == '1' ? line2 : "192.168.4.1", SCREEN_CX, 174, 2, th.accent2);
+    Gfx::textC(urlLine, SCREEN_CX, 174, 2, th.accent2);
     Gfx::textC("tap btn: cancel & reboot", SCREEN_CX, 204, 1, th.muted);
     cv->flush();
 }
 
-static void drawWebOtaProgress(uint32_t written, uint32_t total, const ColorTheme& th) {
+static void drawWebOtaProgress(uint32_t written, uint32_t total, const char* statusText, uint16_t ringC, const ColorTheme& th) {
     auto* cv = Gfx::canvas();
     cv->fillScreen(th.bg);
+    if (total > 0 && written > total) written = total;
     float frac = (total > 0) ? (static_cast<float>(written) / static_cast<float>(total)) : 0.0f;
-    Gfx::bezelProgress(frac, 119, 108, th.accent, th.track);
-    Gfx::textC("WEB OTA", SCREEN_CX, 60, 2, th.accent);
+    Gfx::bezelProgress(frac, 119, 108, ringC, th.track);
+    Gfx::textC("WEB OTA", SCREEN_CX, 60, 2, ringC);
     char b[24];
-    if (total > 0) snprintf(b, sizeof(b), "%u%%", static_cast<unsigned>((written * 100ULL) / total));
+    if (total > 0) snprintf(b, sizeof(b), "%u%%", static_cast<unsigned>((static_cast<uint64_t>(written) * 100ULL) / total));
     else snprintf(b, sizeof(b), "%u KB", static_cast<unsigned>(written / 1024U));
     Gfx::textC(b, SCREEN_CX, 116, 3, th.ink);
-    Gfx::textC("DO NOT POWER OFF", SCREEN_CX, 168, 1, th.muted);
+    Gfx::textC(statusText, SCREEN_CX, 168, 1, th.muted);
     cv->flush();
 }
 
 static void attachOtaRoutes(WebServer& server, bool& shouldReboot, uint32_t& rebootAt, const ColorTheme& th) {
+    static bool sUploadOk = false;
+    static uint32_t sExpectedSize = 0;
+    static uint32_t sLastDrawnKb = 0;
+
     server.on("/update", HTTP_GET, [&server]() {
         server.send(200, "text/html", kOtaHtml);
     });
     server.on("/update", HTTP_POST,
-        [&server, &shouldReboot, &rebootAt]() {
-            bool ok = !Update.hasError();
+        [&server, &shouldReboot, &rebootAt, &th]() {
+            bool ok = sUploadOk && !Update.hasError();
             server.sendHeader("Connection", "close");
-            server.send(200, "text/plain", ok ? "OK" : "FAIL");
             if (ok) {
+                server.send(200, "text/plain", "OK");
                 shouldReboot = true;
                 rebootAt = millis() + 900;
+            } else {
+                const char* err = Update.errorString();
+                server.send(500, "text/plain", (err && err[0]) ? err : "OTA FAILED");
+                drawWebOtaProgress(0, 100, "UPLOAD FAILED", th.danger, th);
             }
         },
         [&server, &th]() {
-            static uint32_t sLastDrawnKb = 0;
             HTTPUpload& up = server.upload();
             if (up.status == UPLOAD_FILE_START) {
+                sUploadOk = false;
                 sLastDrawnKb = 0;
-                Serial.printf("[WEB-OTA] Start: %s\n", up.filename.c_str());
-                if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
-                    Update.printError(Serial);
+                int reqSz = server.arg("size").toInt();
+                sExpectedSize = (reqSz > 0) ? static_cast<uint32_t>(reqSz) : 0U;
+                Serial.printf("[WEB-OTA] Start: %s (expected %lu B, max %lu B)\n",
+                              up.filename.c_str(),
+                              static_cast<unsigned long>(sExpectedSize),
+                              static_cast<unsigned long>(ESP.getFreeSketchSpace()));
+                size_t beginSize = (sExpectedSize > 0) ? sExpectedSize : UPDATE_SIZE_UNKNOWN;
+                if (sExpectedSize > ESP.getFreeSketchSpace()) {
+                    Serial.println("[WEB-OTA] Image exceeds free OTA slot!");
+                    drawWebOtaProgress(0, 100, "IMAGE TOO LARGE", th.danger, th);
+                    return;
                 }
-                drawWebOtaProgress(0, up.totalSize, th);
+                if (Update.begin(beginSize, U_FLASH)) {
+                    sUploadOk = true;
+                    drawWebOtaProgress(0, sExpectedSize, "DO NOT POWER OFF", th.accent, th);
+                } else {
+                    Update.printError(Serial);
+                    drawWebOtaProgress(0, 100, "BEGIN FAILED", th.danger, th);
+                }
             } else if (up.status == UPLOAD_FILE_WRITE) {
+                if (!sUploadOk || !Update.isRunning()) return;
                 if (Update.write(up.buf, up.currentSize) != up.currentSize) {
                     Update.printError(Serial);
+                    sUploadOk = false;
+                    Update.abort();
+                    drawWebOtaProgress(0, 100, "WRITE FAILED", th.danger, th);
+                    return;
                 }
                 uint32_t kb = static_cast<uint32_t>(up.totalSize / 1024U);
                 if (kb >= sLastDrawnKb + 48U) {
                     sLastDrawnKb = kb;
-                    drawWebOtaProgress(up.totalSize, server.arg("size").toInt(), th);
+                    drawWebOtaProgress(up.totalSize, sExpectedSize, "DO NOT POWER OFF", th.accent, th);
                 }
             } else if (up.status == UPLOAD_FILE_END) {
+                if (!sUploadOk || !Update.isRunning()) return;
                 if (Update.end(true)) {
                     Serial.printf("[WEB-OTA] Success: %u bytes\n", static_cast<unsigned>(up.totalSize));
-                    drawWebOtaProgress(100, 100, th);
+                    drawWebOtaProgress(100, 100, "REBOOTING...", th.green, th);
                 } else {
+                    sUploadOk = false;
                     Update.printError(Serial);
+                    drawWebOtaProgress(0, 100, "VERIFY FAILED", th.danger, th);
                 }
+            } else if (up.status == UPLOAD_FILE_ABORTED) {
+                sUploadOk = false;
+                if (Update.isRunning()) Update.abort();
+                Serial.println("[WEB-OTA] Upload aborted by client.");
+                drawWebOtaProgress(0, 100, "UPLOAD ABORTED", th.danger, th);
             }
         }
     );
@@ -223,6 +266,7 @@ static void attachOtaRoutes(WebServer& server, bool& shouldReboot, uint32_t& reb
 
 static void runPortalLoop(bool useStaIfConnected, bool startOnOta) {
     Net.setOtaActive(true);
+    Net.waitUntilIdle(400);
     Ota.stop();
     const ColorTheme& th = getTheme(AppState.cfg.themeIndex);
     analogWrite(TFT_BL, gammaPwm(BL_NORMAL));
@@ -232,7 +276,7 @@ static void runPortalLoop(bool useStaIfConnected, bool startOnOta) {
     if (staMode) {
         String ipStr = WiFi.localIP().toString();
         MDNS.begin(SMART_BUNNY_HOSTNAME);
-        drawPortalScreen("WEB OTA", "OPEN /update ON:", ipStr.c_str(), th);
+        drawPortalScreen("WEB OTA", "OPEN /update ON:", ipStr.c_str(), ipStr.c_str(), th);
         Serial.printf("[WEB-OTA] Ready at http://%s/update (or http://%s.local/update)\n",
                       ipStr.c_str(), SMART_BUNNY_HOSTNAME);
     } else {
@@ -244,6 +288,7 @@ static void runPortalLoop(bool useStaIfConnected, bool startOnOta) {
         drawPortalScreen(startOnOta ? "WEB OTA AP" : "SETUP MODE",
                          "JOIN WI-FI:",
                          "Smart-Bunny-Setup",
+                         "192.168.4.1",
                          th);
         Serial.printf("[SETUP] SoftAP 'Smart-Bunny-Setup' ready at http://%s%s\n",
                       apIp.toString().c_str(), startOnOta ? "/update" : "/");
@@ -307,36 +352,41 @@ static void runPortalLoop(bool useStaIfConnected, bool startOnOta) {
         ssid.trim(); city.trim(); tz.trim(); aura.trim();
 
         if (ssid.length() > 0) {
-            strncpy(AppState.cfg.wifiSsid, ssid.c_str(), sizeof(AppState.cfg.wifiSsid) - 1);
-            strncpy(AppState.cfg.wifiPass, pass.c_str(), sizeof(AppState.cfg.wifiPass) - 1);
+            if (AppState.lock(50)) {
+                copyPortalStr(AppState.cfg.wifiSsid, sizeof(AppState.cfg.wifiSsid), ssid.c_str());
+                copyPortalStr(AppState.cfg.wifiPass, sizeof(AppState.cfg.wifiPass), pass.c_str());
+                AppState.unlock();
+            }
             AppState.saveWifi();
         }
         if (city.length() > 0 && strcasecmp(city.c_str(), AppState.cfg.cityName) != 0) {
-            strncpy(AppState.cfg.cityName, city.c_str(), sizeof(AppState.cfg.cityName) - 1);
-            AppState.cfg.cityName[sizeof(AppState.cfg.cityName) - 1] = '\0';
-            if (strcasecmp(city.c_str(), "Hyderabad") == 0) {
-                AppState.cfg.weatherLat = 17.4102f;
-                AppState.cfg.weatherLon = 78.3586f;
-            } else {
-                AppState.cfg.weatherLat = 0.0f;
-                AppState.cfg.weatherLon = 0.0f;
+            if (AppState.lock(50)) {
+                copyPortalStr(AppState.cfg.cityName, sizeof(AppState.cfg.cityName), city.c_str());
+                if (strcasecmp(city.c_str(), "Hyderabad") == 0) {
+                    AppState.cfg.weatherLat = 17.4102f;
+                    AppState.cfg.weatherLon = 78.3586f;
+                } else {
+                    AppState.cfg.weatherLat = 0.0f;
+                    AppState.cfg.weatherLon = 0.0f;
+                }
+                AppState.unlock();
             }
             AppState.saveWeatherLoc();
         }
-        if (tz.length() > 0) strncpy(AppState.cfg.tzInfo, tz.c_str(), sizeof(AppState.cfg.tzInfo) - 1);
-        AppState.cfg.clock24h = server.hasArg("c24h");
+        if (AppState.lock(50)) {
+            if (tz.length() > 0) copyPortalStr(AppState.cfg.tzInfo, sizeof(AppState.cfg.tzInfo), tz.c_str());
+            AppState.cfg.clock24h = server.hasArg("c24h");
+            if (aura.length() > 0) copyPortalStr(AppState.cfg.auraHost, sizeof(AppState.cfg.auraHost), aura.c_str());
+            AppState.cfg.auraEnabled = server.hasArg("aura_en");
+            AppState.cfg.auraMirrorTheme = server.hasArg("aura_mir");
+            AppState.cfg.touchEnabled = server.hasArg("touch_en");
+            AppState.cfg.touch2Enabled = server.hasArg("touch2_en");
+            AppState.cfg.weatherFx = server.hasArg("wxfx");
+            AppState.unlock();
+        }
         AppState.saveTz();
-
-        if (aura.length() > 0) strncpy(AppState.cfg.auraHost, aura.c_str(), sizeof(AppState.cfg.auraHost) - 1);
-        AppState.cfg.auraEnabled = server.hasArg("aura_en");
-        AppState.cfg.auraMirrorTheme = server.hasArg("aura_mir");
         AppState.saveAura();
-
-        AppState.cfg.touchEnabled = server.hasArg("touch_en");
-        AppState.cfg.touch2Enabled = server.hasArg("touch2_en");
         AppState.saveTouch();
-
-        AppState.cfg.weatherFx = server.hasArg("wxfx");
         AppState.saveNight();
 
         server.send(200, "text/html", kSavedHtml);

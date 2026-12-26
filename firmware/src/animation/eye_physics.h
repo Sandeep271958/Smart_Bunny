@@ -191,6 +191,7 @@ private:
     uint32_t _yawnStartMs = 0;
     float _yawnAmt = 0.0f;
 
+    bool _booping = false;
     uint32_t _boopUntilMs = 0;
     uint32_t _boopStartMs = 0;
     float _boopAmt = 0.0f;

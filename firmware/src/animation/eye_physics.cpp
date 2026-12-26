@@ -135,6 +135,7 @@ void EyePhysics::reset(uint32_t nowMs) {
 
     _yawning = false;
     _yawnAmt = 0.0f;
+    _booping = false;
     _boopUntilMs = 0;
     _boopAmt = 0.0f;
     _crossEye = 0.0f;
@@ -207,6 +208,7 @@ void EyePhysics::triggerTilt(float deg, float velImpulse) {
 }
 
 void EyePhysics::triggerBoop(uint32_t nowMs) {
+    _booping = true;
     _boopStartMs = nowMs;
     _boopUntilMs = nowMs + 1350;
     _targetGaze = Vec2(0.0f, 4.0f);
@@ -370,13 +372,14 @@ void EyePhysics::stepCore(uint32_t nowMs, float dtFrames, const MoodPhysicsProfi
         _yawnAmt = 0.0f;
     }
 
-    // 4. Boop reaction envelope (cute slight cross-eyed nose gaze + blush!)
-    if (static_cast<int32_t>(_boopUntilMs - nowMs) > 0) {
+    // 4. Boop reaction envelope (explicit flag avoids 24.8-day zero-sentinel rollover!)
+    if (_booping && static_cast<int32_t>(_boopUntilMs - nowMs) > 0) {
         uint32_t span = elapsedMs(_boopUntilMs, _boopStartMs);
         float bp = span ? static_cast<float>(elapsedMs(nowMs, _boopStartMs)) / static_cast<float>(span) : 1.0f;
         _boopAmt = 1.0f - bp;
         _crossEye = _boopAmt * 7.5f;
     } else {
+        _booping = false;
         _boopAmt = 0.0f;
         _crossEye *= 0.85f;
     }

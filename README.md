@@ -5,7 +5,7 @@
 ### Expressive Desk Companion, Focus Instrument & Two-Way Aura Studio Controller
 **ESP32-C3 SuperMini · GC9A01 1.28" Round TFT · Capacitive Touch · Live Room Lighting Sync**
 
-[![Version](https://img.shields.io/badge/Version-2.3.0-00f2fe?style=for-the-badge)](./firmware/src/config.h)
+[![Version](https://img.shields.io/badge/Version-2.3.1-00f2fe?style=for-the-badge)](./firmware/src/config.h)
 [![Platform](https://img.shields.io/badge/Platform-ESP32--C3%20SuperMini-38bdf8?style=for-the-badge)](https://platformio.org/)
 [![Display](https://img.shields.io/badge/Display-GC9A01%20240x240-f59e0b?style=for-the-badge)](https://github.com/moononournation/Arduino_GFX)
 [![Aura Sync](https://img.shields.io/badge/Room%20Sync-The%20Aura%20Studio-ec4899?style=for-the-badge)](https://github.com/Sandeep271958/The_Aura_Studio)
@@ -106,7 +106,8 @@ Smart Bunny maintains a **persistent, bidirectional RFC 6455 WebSocket connectio
 ### 5. Dual-Mode Wireless OTA & Rollback Safety
 - **Always-On `ArduinoOTA`** (`smart-bunny.local:3232`): Update straight from PlatformIO (`pio run -e esp32c3_ota -t upload`) with a **live circular progress ring** on the GC9A01 display (background Aura/Weather traffic pauses automatically during flash writes). Optional password via `ota pass <secret>` or `secrets.h`.
 - **Browser Drag-and-Drop Web OTA (`/update`)**: Open `http://smart-bunny.local/update` (via `otaweb` CLI command) or `http://192.168.4.1/update` inside the **`Smart-Bunny-Setup`** portal—zero continuous DRAM overhead during normal operation.
-- **Hardware Rollback Protection (`verifyRollbackLater`)**: Dual `1.9 MB` app partitions (`app0` / `app1` in `min_spiffs.csv`). New OTA images stay pending until `setup()` and display initialization complete cleanly; if a future bad image crashes on boot, the bootloader automatically rolls back to the previous working slot.
+- **Hardware Rollback Protection (`verifyRollbackLater`)**: Dual `1.9 MB` app partitions (`app0` / `app1` in `min_spiffs.csv`). New OTA images stay pending verification until `setup()`, display rendering (20+ frames), and **8 seconds of healthy `loop()` uptime** (past Wi-Fi startup) all complete cleanly; if a future bad image panics or hits WDT, the bootloader automatically rolls back to the previous working slot.
+- **macOS Firewall Note**: `espota` opens a reverse TCP listener on your computer; if PlatformIO's Homebrew Python is blocked by macOS Firewall, either run `/usr/bin/python3 espota.py ...` or use browser Web OTA (`otaweb` → `http://smart-bunny.local/update`), which needs **no** inbound port on your laptop.
 
 ---
 
@@ -248,14 +249,14 @@ Copy [firmware/src/secrets.example.h](./firmware/src/secrets.example.h) to `firm
 
 ## Build & Automated Verification
 
-### 1. Host Simulation Test Suite (19 Suites — No Hardware Needed)
+### 1. Host Simulation Test Suite (20 Suites — No Hardware Needed)
 ```bash
 cd firmware
 g++ -std=c++17 -Wall -Wextra -Werror -Isrc \
     test/sim_test.cpp src/animation/eye_physics.cpp src/animation/particles.cpp src/animation/themes.cpp \
     -o test/sim_test && ./test/sim_test
 ```
-Verifies: 256-entry Q15 LUT trig accuracy, spring-damper convergence, large-dt sub-stepping & volume conservation, asymmetric blink/sniff/yawn envelopes, ambient-light pupil reflex, blink-morph transitions, pet combos & boop cross-eye, zero-heap particle pool overflow, `ButtonFsm` multi-gestures, `TouchFsm` (active-HIGH/LOW, triple-tap, cuddle, stuck watchdog), 13-theme `>= 5:1` contrast / cross-fade / Aura Mirror, gamma PWM, night-mode midnight wrap & circadian periods, leap-year focus streak rollover, 3 breathing protocols, Base64 + asymmetric Aura Studio JSON, **`WsFrameDecoder` (7/16-bit, fragmented + interleaved Ping, error/oversized rejection) & backoff**, **49.7-day `millis()` rollover**, `PageTransition` & 8-mode cycle guidance, **round `240×240` safe-zone geometry**, and WMO/Kelvin helpers.
+Verifies: 256-entry Q15 LUT trig accuracy, spring-damper convergence, large-dt sub-stepping & volume conservation, asymmetric blink/sniff/yawn envelopes, ambient-light pupil reflex, blink-morph transitions, pet combos & boop cross-eye, zero-heap particle pool overflow, `ButtonFsm` multi-gestures, `TouchFsm` (active-HIGH/LOW, triple-tap, cuddle, stuck watchdog), **`DualTouchCoordinator` stereo swipes/hugs & trailing-tap suppression**, 13-theme `>= 5:1` contrast / cross-fade / Aura Mirror, gamma PWM, night-mode midnight wrap & circadian periods, leap-year focus streak rollover, 3 breathing protocols, Base64 + asymmetric Aura Studio JSON, **`WsFrameDecoder` (7/16-bit, fragmented text+ping, fragmented binary skip, strict HTTP 101, errors) & backoff**, **49.7-day `millis()` rollover**, `PageTransition` & 8-mode cycle guidance, **round `240×240` safe-zone geometry**, **strict ESP32-C3 safe touch GPIO whitelist (`7`/`20`)**, **max Aura JSON payload (`417 B`)**, and WMO/Kelvin helpers.
 
 ### 2. Live Localhost Mock **Aura Studio** Two-Way WebSocket E2E Test
 ```bash
@@ -282,11 +283,11 @@ pio run -e esp32c3_ota -t upload
 - **Compact Canvas:** `240 × 236` RGB565 (`113,280` B, skipping 2 hidden bezel rows top & bottom) allocated before Wi-Fi initializes, over 40 MHz hardware SPI.
 - **No Hardware FPU Needed:** 130-byte Q15 sine/cosine LUT (`fastSin`/`fastCos`), integer RGB565 blending (`lerp565Int`), precomputed 60-tick analog clock coordinates, and change-guarded gamma PWM backlight writes.
 - **Zero Heap Churn in `loop()`:** Fixed 24-slot particle pool, static 2 KB `WsFrameDecoder` buffer in BSS, mutex-protected stack snapshots for tear-free UI rendering, and `vTaskDelay` frame pacing so the Wi-Fi task never starves.
-- **Actual v2.2.1 ESP32-C3 Build & Live Chip Footprint:**
-  - **RAM (static):** `48,536` / `327,680` B (`14.8%`)
-  - **Flash (per OTA slot):** `1,676,003` / `1,966,080` B (`85.2%`, **290 KB free** per slot)
-  - **Live Free Heap (pre-Wi-Fi, after `113 KB` canvas):** **`134,816` B** (`106,484` B max contiguous block)
-  - **Live Free Heap (Wi-Fi STA + mDNS + `ArduinoOTA` active):** **`59,676` B** (`34,804` B max contiguous block)
+- **Actual v2.3.1 ESP32-C3 Build & Live Chip Footprint:**
+  - **RAM (static):** `48,560` / `327,680` B (`14.8%`)
+  - **Flash (per OTA slot):** `1,690,695` / `1,966,080` B (`86.0%`, **275 KB free** per slot)
+  - **Live Free Heap (pre-Wi-Fi, after `113 KB` canvas):** **`133,668` B** (`106 KB` max contiguous block)
+  - **Live Free Heap (Wi-Fi STA + mDNS + `ArduinoOTA` active):** **`59,532` B** (`34,804` B max contiguous block)
 
 ---
 
@@ -321,7 +322,7 @@ Smart_Bunny/
 │   │   └── cli/
 │   │       └── serial_cli.*         # 115200-baud configuration & diagnostics CLI
 │   └── test/
-│       ├── sim_test.cpp             # 18-suite pure C++ host simulation test suite
+│       ├── sim_test.cpp             # 20-suite pure C++ host simulation test suite
 │       └── mock_aura_e2e.py         # Live localhost TCP mock Aura Studio E2E test
 ├── LICENSE                          # MIT License (Copyright 2026 Sandeep271958)
 └── README.md

@@ -20,8 +20,10 @@ public:
     void requestWeatherRefresh();
     void reconnectNow();
     void applyTimezone();
+    void resetAuraEndpoint();
     void setOtaActive(bool active);
     bool isOtaActive() const { return _otaActive; }
+    bool waitUntilIdle(uint32_t timeoutMs = 400);
 
     // Runs inside dedicated FreeRTOS background task
     void taskLoop();
@@ -31,7 +33,9 @@ private:
     volatile bool _forceWeather = false;
     volatile bool _forceReconnect = false;
     volatile bool _otaActive = false;
+    volatile bool _inNetOp = false;
     bool _mdnsStarted = false;
+    uint8_t _weatherFailCount = 0;
     uint32_t _lastWeatherMs = 0;
     uint32_t _lastAuraPollMs = 0;
     uint32_t _auraResolvedMs = 0;
@@ -56,8 +60,8 @@ private:
     void serviceAuraWsIncoming(uint32_t nowMs);
     bool sendWsFrame(uint8_t firstByte, const uint8_t* payload, uint32_t len);
     bool sendAuraWsText(const char* jsonBuf, int jsonLen, const char* logTag);
-    bool pollAuraStateHttp();
-    void flushPendingAuraCommands(uint32_t nowMs);
+    bool pollAuraStateHttp(bool allowMdns);
+    void flushPendingAuraCommands();
     bool pushAuraSceneOptimisticAndSend(int sceneIdx);
 };
 

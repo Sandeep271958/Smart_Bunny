@@ -1,4 +1,5 @@
 #include "net_manager.h"
+#include "ota_manager.h"
 #include "../app_state.h"
 #include "../config.h"
 #include "../modes/aura_ui.h"
@@ -12,6 +13,46 @@
 #include <cstring>
 
 NetManager Net;
+
+static void copyLocalStr(char* dst, size_t cap, const char* src) {
+    if (!cap) return;
+    if (!src) { dst[0] = '\0'; return; }
+    strncpy(dst, src, cap - 1);
+    dst[cap - 1] = '\0';
+}
+
+// Fetch & parse HTTP JSON reliably even when APIs send Transfer-Encoding: chunked
+// (Open-Meteo forecast returns chunked HTTP/1.1, which breaks raw http.getStream()!).
+static bool httpFetchJson(HTTPClient& http, JsonDocument& doc, const char* tag) {
+    http.useHTTP10(true);
+    int code = http.GET();
+    if (code != 200) {
+        Serial.printf("%s HTTP %d\n", tag, code);
+        return false;
+    }
+    int len = http.getSize();
+    if (len > 4096) {
+        Serial.printf("%s response too large (%d B)\n", tag, len);
+        return false;
+    }
+    String body = http.getString();
+    if (!body.length() || body.length() > 4096) {
+        Serial.printf("%s invalid body length (%u B)\n", tag, static_cast<unsigned>(body.length()));
+        return false;
+    }
+    DeserializationError err = deserializeJson(doc, body);
+    if (err) {
+        Serial.printf("%s JSON parse error: %s\n", tag, err.c_str());
+        return false;
+    }
+    return true;
+}
+
+struct ScopedNetBusy {
+    volatile bool& flag;
+    explicit ScopedNetBusy(volatile bool& f) : flag(f) { flag = true; }
+    ~ScopedNetBusy() { flag = false; }
+};
 
 static String urlEncode(const char* s) {
     String out;
@@ -132,9 +173,25 @@ void NetManager::requestAuraDeskPower(bool on) {
 
 void NetManager::requestWeatherRefresh() { _forceWeather = true; }
 void NetManager::reconnectNow() { _forceReconnect = true; }
+void NetManager::resetAuraEndpoint() {
+    _auraHasIp = false;
+    _auraResolvedMs = 0;
+    _wsReconnect.onSuccess(millis());
+}
 void NetManager::setOtaActive(bool active) { _otaActive = active; }
 
+bool NetManager::waitUntilIdle(uint32_t timeoutMs) {
+    uint32_t t0 = millis();
+    while (_inNetOp && elapsedMs(millis(), t0) < timeoutMs) {
+        delay(5);
+    }
+    return !_inNetOp;
+}
+
 void NetManager::stopWifiAndRestart() {
+    setOtaActive(true);
+    waitUntilIdle(300);
+    Ota.stop();
     closeAuraWs(true);
     WiFi.disconnect(true);
     delay(200);
@@ -149,25 +206,19 @@ bool NetManager::geocodeCity(const char* cityName, float& latOut, float& lonOut,
     http.setTimeout(5000);
     if (!http.begin(url)) return false;
 
-    int code = http.GET();
+    JsonDocument doc;
     bool ok = false;
-    if (code == 200) {
-        JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, http.getStream());
-        if (!err && doc["results"].is<JsonArray>() && doc["results"].size() > 0) {
-            JsonObject r = doc["results"][0];
-            latOut = r["latitude"] | 0.0f;
-            lonOut = r["longitude"] | 0.0f;
-            const char* nm = r["name"] | cityName;
-            if (resolvedName && nameCap > 0) {
-                strncpy(resolvedName, nm, nameCap - 1);
-                resolvedName[nameCap - 1] = '\0';
-            }
-            ok = true;
-            Serial.printf("[WX] Geocoded '%s' -> %.4f, %.4f\n", nm, latOut, lonOut);
+    if (httpFetchJson(http, doc, "[WX] Geocode") &&
+        doc["results"].is<JsonArray>() && doc["results"].size() > 0) {
+        JsonObject r = doc["results"][0];
+        latOut = r["latitude"] | 0.0f;
+        lonOut = r["longitude"] | 0.0f;
+        const char* nm = r["name"] | cityName;
+        if (resolvedName && nameCap > 0) {
+            copyLocalStr(resolvedName, nameCap, nm);
         }
-    } else {
-        Serial.printf("[WX] Geocode HTTP %d\n", code);
+        ok = true;
+        Serial.printf("[WX] Geocoded '%s' -> %.4f, %.4f\n", nm, latOut, lonOut);
     }
     http.end();
     return ok;
@@ -177,8 +228,7 @@ bool NetManager::fetchWeatherOpenMeteo() {
     char cityCopy[48];
     float lat = 0.0f, lon = 0.0f;
     if (AppState.lock(50)) {
-        strncpy(cityCopy, AppState.cfg.cityName, sizeof(cityCopy) - 1);
-        cityCopy[sizeof(cityCopy) - 1] = '\0';
+        copyLocalStr(cityCopy, sizeof(cityCopy), AppState.cfg.cityName);
         lat = AppState.cfg.weatherLat;
         lon = AppState.cfg.weatherLon;
         AppState.unlock();
@@ -191,13 +241,15 @@ bool NetManager::fetchWeatherOpenMeteo() {
         if (!geocodeCity(cityCopy, lat, lon, resolved, sizeof(resolved))) {
             return false;
         }
+        bool updated = false;
         if (AppState.lock(50)) {
             AppState.cfg.weatherLat = lat;
             AppState.cfg.weatherLon = lon;
-            if (resolved[0]) strncpy(AppState.cfg.cityName, resolved, sizeof(AppState.cfg.cityName) - 1);
-            AppState.saveWeatherLoc();
+            if (resolved[0]) copyLocalStr(AppState.cfg.cityName, sizeof(AppState.cfg.cityName), resolved);
+            updated = true;
             AppState.unlock();
         }
+        if (updated) AppState.saveWeatherLoc();
     }
 
     char url[192];
@@ -210,33 +262,26 @@ bool NetManager::fetchWeatherOpenMeteo() {
     http.setTimeout(5000);
     if (!http.begin(url)) return false;
 
-    int code = http.GET();
+    JsonDocument doc;
     bool ok = false;
-    if (code == 200) {
-        JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, http.getStream());
-        if (!err && doc["current"].is<JsonObject>()) {
-            JsonObject cur = doc["current"];
-            float temp = cur["temperature_2m"] | 0.0f;
-            int wmo = cur["weather_code"] | 0;
-            bool isDay = (cur["is_day"] | 1) != 0;
-            const char* lbl = wmoToShortLabel(wmo, isDay);
-            if (AppState.lock(50)) {
-                AppState.weather.valid = true;
-                AppState.weather.tempC = temp;
-                AppState.weather.wmoCode = wmo;
-                AppState.weather.isDay = isDay;
-                strncpy(AppState.weather.source, "OM", sizeof(AppState.weather.source) - 1);
-                strncpy(AppState.weather.label, lbl, sizeof(AppState.weather.label) - 1);
-                AppState.weather.label[sizeof(AppState.weather.label) - 1] = '\0';
-                AppState.weather.updatedAtMs = millis();
-                AppState.unlock();
-            }
-            Serial.printf("[WX] Open-Meteo (%s): %.1f C, %s (WMO %d)\n", cityCopy, temp, lbl, wmo);
-            ok = true;
+    if (httpFetchJson(http, doc, "[WX] Open-Meteo") && doc["current"].is<JsonObject>()) {
+        JsonObject cur = doc["current"];
+        float temp = cur["temperature_2m"] | 0.0f;
+        int wmo = cur["weather_code"] | 0;
+        bool isDay = (cur["is_day"] | 1) != 0;
+        const char* lbl = wmoToShortLabel(wmo, isDay);
+        if (AppState.lock(50)) {
+            AppState.weather.valid = true;
+            AppState.weather.tempC = temp;
+            AppState.weather.wmoCode = wmo;
+            AppState.weather.isDay = isDay;
+            copyLocalStr(AppState.weather.source, sizeof(AppState.weather.source), "OM");
+            copyLocalStr(AppState.weather.label, sizeof(AppState.weather.label), lbl);
+            AppState.weather.updatedAtMs = millis();
+            AppState.unlock();
         }
-    } else {
-        Serial.printf("[WX] Open-Meteo HTTP %d\n", code);
+        Serial.printf("[WX] Open-Meteo (%s): %.1f C, %s (WMO %d)\n", cityCopy, temp, lbl, wmo);
+        ok = true;
     }
     http.end();
     return ok;
@@ -260,8 +305,8 @@ static int owmIconToWmo(const char* ic) {
 bool NetManager::fetchWeatherOwm() {
     char key[48], city[48];
     if (AppState.lock(50)) {
-        strncpy(key, AppState.cfg.owmKey, sizeof(key));
-        strncpy(city, AppState.cfg.owmCity, sizeof(city));
+        copyLocalStr(key, sizeof(key), AppState.cfg.owmKey);
+        copyLocalStr(city, sizeof(city), AppState.cfg.owmCity);
         AppState.unlock();
     } else {
         return false;
@@ -275,44 +320,35 @@ bool NetManager::fetchWeatherOwm() {
     http.setTimeout(5000);
     if (!http.begin(url)) return false;
 
-    int code = http.GET();
+    JsonDocument doc;
     bool ok = false;
-    if (code == 200) {
-        JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, http.getStream());
-        if (!err && doc["main"].is<JsonObject>()) {
-            float temp = doc["main"]["temp"] | 0.0f;
-            const char* ic = doc["weather"][0]["icon"] | "03d";
-            int wmo = owmIconToWmo(ic);
-            bool isDay = (strlen(ic) >= 3 && ic[2] != 'n');
-            const char* lbl = wmoToShortLabel(wmo, isDay);
-            if (AppState.lock(50)) {
-                AppState.weather.valid = true;
-                AppState.weather.tempC = temp;
-                AppState.weather.wmoCode = wmo;
-                AppState.weather.isDay = isDay;
-                strncpy(AppState.weather.source, "OWM", sizeof(AppState.weather.source) - 1);
-                strncpy(AppState.weather.label, lbl, sizeof(AppState.weather.label) - 1);
-                AppState.weather.label[sizeof(AppState.weather.label) - 1] = '\0';
-                AppState.weather.updatedAtMs = millis();
-                AppState.unlock();
-            }
-            Serial.printf("[WX] OWM: %.1f C, %s (icon %s)\n", temp, lbl, ic);
-            ok = true;
+    if (httpFetchJson(http, doc, "[WX] OWM") && doc["main"].is<JsonObject>()) {
+        float temp = doc["main"]["temp"] | 0.0f;
+        const char* ic = doc["weather"][0]["icon"] | "03d";
+        int wmo = owmIconToWmo(ic);
+        bool isDay = (strlen(ic) >= 3 && ic[2] != 'n');
+        const char* lbl = wmoToShortLabel(wmo, isDay);
+        if (AppState.lock(50)) {
+            AppState.weather.valid = true;
+            AppState.weather.tempC = temp;
+            AppState.weather.wmoCode = wmo;
+            AppState.weather.isDay = isDay;
+            copyLocalStr(AppState.weather.source, sizeof(AppState.weather.source), "OWM");
+            copyLocalStr(AppState.weather.label, sizeof(AppState.weather.label), lbl);
+            AppState.weather.updatedAtMs = millis();
+            AppState.unlock();
         }
-    } else {
-        Serial.printf("[WX] OWM HTTP %d\n", code);
+        Serial.printf("[WX] OWM: %.1f C, %s (icon %s)\n", temp, lbl, ic);
+        ok = true;
     }
     http.end();
     return ok;
 }
 
-static void parseBulbObject(JsonObject obj, AuraBulbSnapshot& dst) {
+static void parseBulbObject(JsonObjectConst obj, AuraBulbSnapshot& dst) {
     dst.power = obj["power"] | true;
     dst.brightness = obj["brightness"] | 75;
-    const char* md = obj["mode"] | "cct";
-    strncpy(dst.mode, md, sizeof(dst.mode) - 1);
-    dst.mode[sizeof(dst.mode) - 1] = '\0';
+    copyLocalStr(dst.mode, sizeof(dst.mode), obj["mode"] | "cct");
     dst.kelvin = obj["kelvin"] | 2700;
 
     if (strcmp(dst.mode, "rgb") == 0) {
@@ -364,29 +400,8 @@ static bool applyAuraStateJson(const JsonDocument& doc, bool viaWs) {
     bool hasWl = p["devices"]["wizLeft"].is<JsonObjectConst>();
     bool hasWr = p["devices"]["wizRight"].is<JsonObjectConst>();
     AuraBulbSnapshot wl, wr;
-    if (hasWl) {
-        JsonObjectConst o = p["devices"]["wizLeft"].as<JsonObjectConst>();
-        wl.power = o["power"] | true;
-        wl.brightness = o["brightness"] | 75;
-        strncpy(wl.mode, o["mode"] | "cct", sizeof(wl.mode) - 1);
-        wl.kelvin = o["kelvin"] | 2700;
-        if (strcmp(wl.mode, "rgb") == 0) {
-            uint16_t c = 0;
-            if (parseHexColor565(o["color"] | "", c)) wl.color565 = c;
-        } else wl.color565 = kelvinToRgb565(wl.kelvin);
-    }
-    if (hasWr) {
-        JsonObjectConst o = p["devices"]["wizRight"].as<JsonObjectConst>();
-        wr.power = o["power"] | true;
-        wr.brightness = o["brightness"] | 75;
-        strncpy(wr.mode, o["mode"] | "cct", sizeof(wr.mode) - 1);
-        wr.kelvin = o["kelvin"] | 2700;
-        if (strcmp(wr.mode, "rgb") == 0) {
-            uint16_t c = 0;
-            if (parseHexColor565(o["color"] | "", c)) wr.color565 = c;
-        } else wr.color565 = kelvinToRgb565(wr.kelvin);
-    }
-    (void)parseBulbObject; // silence unused warning if stripped
+    if (hasWl) parseBulbObject(p["devices"]["wizLeft"].as<JsonObjectConst>(), wl);
+    if (hasWr) parseBulbObject(p["devices"]["wizRight"].as<JsonObjectConst>(), wr);
 
     uint8_t fps = p["telemetry"]["fps"] | 0;
     uint32_t up = p["telemetry"]["uptime"] | 0;
@@ -423,12 +438,11 @@ static bool applyAuraStateJson(const JsonDocument& doc, bool viaWs) {
         AppState.aura.rxUpdateCount++;
 
         IPAddress checkIp;
-        if (hubIp[0] && checkIp.fromString(hubIp) && hubIp[0] != '0') {
-            strncpy(AppState.aura.hubIp, hubIp, sizeof(AppState.aura.hubIp) - 1);
-            AppState.aura.hubIp[sizeof(AppState.aura.hubIp) - 1] = '\0';
+        if (hubIp[0] && checkIp.fromString(hubIp) &&
+            checkIp != IPAddress(0, 0, 0, 0) && checkIp[0] != 127) {
+            copyLocalStr(AppState.aura.hubIp, sizeof(AppState.aura.hubIp), hubIp);
             if (strcmp(AppState.cfg.auraLastIp, hubIp) != 0) {
-                strncpy(AppState.cfg.auraLastIp, hubIp, sizeof(AppState.cfg.auraLastIp) - 1);
-                AppState.cfg.auraLastIp[sizeof(AppState.cfg.auraLastIp) - 1] = '\0';
+                copyLocalStr(AppState.cfg.auraLastIp, sizeof(AppState.cfg.auraLastIp), hubIp);
                 saveNewIp = true;
             }
         }
@@ -553,7 +567,7 @@ bool NetManager::connectAuraWs() {
     }
 
     _wsClient.stop();
-    _wsClient.setTimeout(2);
+    _wsClient.setTimeout(2000);
     if (!_wsClient.connect(ipBuf, 80, 1200)) {
         _auraHasIp = false;
         _wsReconnect.onFailure(millis());
@@ -689,9 +703,27 @@ void NetManager::serviceAuraWsIncoming(uint32_t nowMs) {
     }
 }
 
-bool NetManager::pollAuraStateHttp() {
+bool NetManager::pollAuraStateHttp(bool allowMdns) {
     char ipBuf[64];
-    if (!resolveAuraHost(ipBuf, sizeof(ipBuf), false)) {
+    bool okHost = false;
+    if (allowMdns) {
+        okHost = resolveAuraHost(ipBuf, sizeof(ipBuf), false);
+    } else if (_auraHasIp) {
+        IPAddress cached(_auraIpRaw);
+        snprintf(ipBuf, sizeof(ipBuf), "%s", cached.toString().c_str());
+        okHost = true;
+    } else if (AppState.lock(30)) {
+        IPAddress tmp;
+        if (tmp.fromString(AppState.cfg.auraHost)) {
+            copyLocalStr(ipBuf, sizeof(ipBuf), AppState.cfg.auraHost);
+            okHost = true;
+        } else if (AppState.cfg.auraLastIp[0] && tmp.fromString(AppState.cfg.auraLastIp)) {
+            copyLocalStr(ipBuf, sizeof(ipBuf), AppState.cfg.auraLastIp);
+            okHost = true;
+        }
+        AppState.unlock();
+    }
+    if (!okHost) {
         if (AppState.lock(30)) { AppState.aura.online = false; AppState.unlock(); }
         return false;
     }
@@ -703,12 +735,10 @@ bool NetManager::pollAuraStateHttp() {
     http.setTimeout(1400);
     if (!http.begin(url)) return false;
 
-    int code = http.GET();
+    JsonDocument doc;
     bool ok = false;
-    if (code == 200) {
-        JsonDocument doc;
-        DeserializationError err = deserializeJson(doc, http.getStream());
-        if (!err) ok = applyAuraStateJson(doc, false);
+    if (httpFetchJson(http, doc, "[AURA] HTTP")) {
+        ok = applyAuraStateJson(doc, false);
     } else {
         if (AppState.lock(30)) { AppState.aura.online = false; AppState.unlock(); }
         _auraHasIp = false;
@@ -725,7 +755,7 @@ bool NetManager::pushAuraSceneOptimisticAndSend(int sceneIdx) {
     return sendAuraWsText(jsonBuf, jsonLen, sc.id);
 }
 
-void NetManager::flushPendingAuraCommands(uint32_t nowMs) {
+void NetManager::flushPendingAuraCommands() {
     if (!AppState.cfg.auraEnabled) return;
 
     int pendingScene = -1;
@@ -736,46 +766,67 @@ void NetManager::flushPendingAuraCommands(uint32_t nowMs) {
 
     if (!AppState.lock(25)) return;
     pendingScene = AppState.aura.pendingSceneIdx;
-    doPwr = AppState.aura.pendingPower;   pwrVal = AppState.aura.pendingPowerVal;
-    doBri = AppState.aura.pendingBri;     briVal = AppState.aura.pendingBriVal;
+    doPwr = AppState.aura.pendingPower;    pwrVal = AppState.aura.pendingPowerVal;
+    doBri = AppState.aura.pendingBri;      briVal = AppState.aura.pendingBriVal;
     doCon = AppState.aura.pendingContrast; conVal = AppState.aura.pendingContrastVal;
     doDesk = AppState.aura.pendingDeskPower; deskVal = AppState.aura.pendingDeskPowerVal;
     bool hasAny = (pendingScene >= 0) || doPwr || doBri || doCon || doDesk;
-    if (hasAny && _wsOpen) {
-        AppState.aura.pendingSceneIdx = -1;
-        AppState.aura.pendingPower = false;
-        AppState.aura.pendingBri = false;
-        AppState.aura.pendingContrast = false;
-        AppState.aura.pendingDeskPower = false;
-    }
     AppState.unlock();
 
     if (!hasAny) return;
     if (!_wsOpen) {
-        // Attempt an immediate connect when user actively presses a button!
-        if (_wsReconnect.ready(nowMs) && connectAuraWs()) {
-            flushPendingAuraCommands(nowMs);
-        }
-        return;
+        if (!_wsReconnect.ready(millis()) || !connectAuraWs()) return;
     }
 
+    // Clear just before sending, and restore any unsent command on socket write failure
+    if (!AppState.lock(25)) return;
+    pendingScene = AppState.aura.pendingSceneIdx;
+    doPwr = AppState.aura.pendingPower;    pwrVal = AppState.aura.pendingPowerVal;
+    doBri = AppState.aura.pendingBri;      briVal = AppState.aura.pendingBriVal;
+    doCon = AppState.aura.pendingContrast; conVal = AppState.aura.pendingContrastVal;
+    doDesk = AppState.aura.pendingDeskPower; deskVal = AppState.aura.pendingDeskPowerVal;
+    AppState.aura.pendingSceneIdx = -1;
+    AppState.aura.pendingPower = false;
+    AppState.aura.pendingBri = false;
+    AppState.aura.pendingContrast = false;
+    AppState.aura.pendingDeskPower = false;
+    AppState.unlock();
+
+    bool failScene = false, failPwr = false, failBri = false, failCon = false, failDesk = false;
     char cmdJson[160];
-    if (pendingScene >= 0) pushAuraSceneOptimisticAndSend(pendingScene);
-    if (doPwr) {
+    if (pendingScene >= 0 && !pushAuraSceneOptimisticAndSend(pendingScene)) failScene = true;
+    if (!failScene && doPwr) {
         int n = formatAuraMasterPowerJson(pwrVal, cmdJson, sizeof(cmdJson));
-        sendAuraWsText(cmdJson, n, pwrVal ? "power:ON" : "power:OFF");
+        if (!sendAuraWsText(cmdJson, n, pwrVal ? "power:ON" : "power:OFF")) failPwr = true;
+    } else if (failScene) {
+        failPwr = doPwr;
     }
-    if (doBri) {
+    if (!failScene && !failPwr && doBri) {
         int n = formatAuraBrightnessJson(briVal, cmdJson, sizeof(cmdJson));
-        sendAuraWsText(cmdJson, n, "brightness");
+        if (!sendAuraWsText(cmdJson, n, "brightness")) failBri = true;
+    } else if (failScene || failPwr) {
+        failBri = doBri;
     }
-    if (doCon) {
+    if (!failScene && !failPwr && !failBri && doCon) {
         int n = formatAuraContrastJson(conVal, cmdJson, sizeof(cmdJson));
-        sendAuraWsText(cmdJson, n, "contrast");
+        if (!sendAuraWsText(cmdJson, n, "contrast")) failCon = true;
+    } else if (failScene || failPwr || failBri) {
+        failCon = doCon;
     }
-    if (doDesk) {
+    if (!failScene && !failPwr && !failBri && !failCon && doDesk) {
         int n = formatAuraDeskPowerJson(deskVal, cmdJson, sizeof(cmdJson));
-        sendAuraWsText(cmdJson, n, deskVal ? "desk:ON" : "desk:OFF");
+        if (!sendAuraWsText(cmdJson, n, deskVal ? "desk:ON" : "desk:OFF")) failDesk = true;
+    } else if (failScene || failPwr || failBri || failCon) {
+        failDesk = doDesk;
+    }
+
+    if ((failScene || failPwr || failBri || failCon || failDesk) && AppState.lock(25)) {
+        if (failScene && AppState.aura.pendingSceneIdx < 0) AppState.aura.pendingSceneIdx = pendingScene;
+        if (failPwr && !AppState.aura.pendingPower) { AppState.aura.pendingPower = true; AppState.aura.pendingPowerVal = pwrVal; }
+        if (failBri && !AppState.aura.pendingBri) { AppState.aura.pendingBri = true; AppState.aura.pendingBriVal = briVal; }
+        if (failCon && !AppState.aura.pendingContrast) { AppState.aura.pendingContrast = true; AppState.aura.pendingContrastVal = conVal; }
+        if (failDesk && !AppState.aura.pendingDeskPower) { AppState.aura.pendingDeskPower = true; AppState.aura.pendingDeskPowerVal = deskVal; }
+        AppState.unlock();
     }
 }
 
@@ -790,18 +841,29 @@ void NetManager::taskLoop() {
         }
         if (_forceReconnect) {
             _forceReconnect = false;
+            ScopedNetBusy busy(_inNetOp);
+            char ssid[64] = "", pass[64] = "";
+            if (AppState.lock(50)) {
+                copyLocalStr(ssid, sizeof(ssid), AppState.cfg.wifiSsid);
+                copyLocalStr(pass, sizeof(pass), AppState.cfg.wifiPass);
+                AppState.unlock();
+            }
             closeAuraWs(true);
             WiFi.disconnect();
             vTaskDelay(pdMS_TO_TICKS(150));
-            WiFi.begin(AppState.cfg.wifiSsid, AppState.cfg.wifiPass);
-            WiFi.setTxPower(WIFI_POWER_8_5dBm);
+            if (ssid[0]) {
+                WiFi.begin(ssid, pass);
+                WiFi.setTxPower(WIFI_POWER_8_5dBm);
+            }
             _mdnsStarted = false;
             _auraHasIp = false;
+            _weatherFailCount = 0;
             _wsReconnect.onSuccess(millis());
             firstWeather = true;
         }
 
         if (WiFi.status() == WL_CONNECTED) {
+            ScopedNetBusy busy(_inNetOp);
             if (!_mdnsStarted) {
                 _mdnsStarted = MDNS.begin(SMART_BUNNY_HOSTNAME);
                 Serial.printf("[NET] Connected! IP=%s RSSI=%d dBm\n",
@@ -814,26 +876,45 @@ void NetManager::taskLoop() {
             if (firstWeather || _forceWeather || elapsedMs(now, _lastWeatherMs) >= WEATHER_REFRESH_MS) {
                 _forceWeather = false;
                 firstWeather = false;
-                bool ok = (AppState.cfg.owmKey[0] && AppState.cfg.owmCity[0])
-                              ? fetchWeatherOwm()
-                              : fetchWeatherOpenMeteo();
-                _lastWeatherMs = ok ? now : (now - WEATHER_REFRESH_MS + 60000UL);
+                bool useOwm = false;
+                if (AppState.lock(30)) {
+                    useOwm = (AppState.cfg.owmKey[0] && AppState.cfg.owmCity[0]);
+                    AppState.unlock();
+                }
+                bool ok = useOwm ? fetchWeatherOwm() : fetchWeatherOpenMeteo();
+                if (ok) {
+                    _weatherFailCount = 0;
+                    _lastWeatherMs = millis();
+                } else {
+                    if (_weatherFailCount < 10) _weatherFailCount++;
+                    uint32_t retryMs = (_weatherFailCount <= 2) ? 15000UL : 60000UL;
+                    _lastWeatherMs = millis() - WEATHER_REFRESH_MS + retryMs;
+                }
             }
 
             // 2. Seamless two-way persistent WebSocket with The Aura Studio
             if (!AppState.cfg.auraEnabled) {
                 if (_wsOpen) closeAuraWs(true);
+                // Clear stale queued commands so re-enabling Aura later won't fire old actions
+                if (AppState.lock(20)) {
+                    AppState.aura.pendingSceneIdx = -1;
+                    AppState.aura.pendingPower = false;
+                    AppState.aura.pendingBri = false;
+                    AppState.aura.pendingContrast = false;
+                    AppState.aura.pendingDeskPower = false;
+                    AppState.unlock();
+                }
             } else if (_wsOpen) {
-                serviceAuraWsIncoming(now);
-                flushPendingAuraCommands(now);
+                serviceAuraWsIncoming(millis());
+                flushPendingAuraCommands();
             } else if (_wsReconnect.ready(now)) {
                 if (connectAuraWs()) {
                     serviceAuraWsIncoming(millis());
-                    flushPendingAuraCommands(millis());
+                    flushPendingAuraCommands();
                 } else if (elapsedMs(now, _lastAuraPollMs) >= AURA_POLL_MS) {
-                    // Graceful HTTP fallback if WS unavailable
+                    // Graceful HTTP fallback without repeating a blocking mDNS lookup!
                     _lastAuraPollMs = now;
-                    pollAuraStateHttp();
+                    pollAuraStateHttp(false);
                 }
             }
         } else if (_wsOpen) {

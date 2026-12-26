@@ -12,6 +12,13 @@
 
 static String rxLine;
 
+static void copyCliStr(char* dst, size_t cap, const char* src) {
+    if (!cap) return;
+    if (!src) { dst[0] = '\0'; return; }
+    strncpy(dst, src, cap - 1);
+    dst[cap - 1] = '\0';
+}
+
 static void printHelp() {
     Serial.println("\n--- Smart Bunny CLI v" SMART_BUNNY_VERSION " (115200 baud) ---");
     Serial.println("  help                        Show commands");
@@ -172,12 +179,15 @@ static void handleLine(String line, const CliCallbacks& cb) {
         else if (low == "low") AppState.cfg.touchActiveHigh = false;
         else if (low.startsWith("pin ")) {
             int p = low.substring(4).toInt();
-            if (p >= 0 && p <= 21 && p != TFT_SCK && p != TFT_MOSI && p != TFT_RST &&
-                p != TFT_DC && p != TFT_CS && p != TFT_BL && p != FACE_BTN) {
+            if (p >= 0 && p <= 255 && isSafeTouchPin(static_cast<uint8_t>(p))) {
+                if (AppState.cfg.touch2Enabled && static_cast<uint8_t>(p) == AppState.cfg.touch2Pin) {
+                    Serial.println("[CLI] Pin already used by Touch2!");
+                    return;
+                }
                 AppState.cfg.touchPin = static_cast<uint8_t>(p);
                 pinMode(AppState.cfg.touchPin, AppState.cfg.touchActiveHigh ? INPUT_PULLDOWN : INPUT_PULLUP);
             } else {
-                Serial.println("[CLI] Unsafe/used GPIO! Recommended free pin: 7");
+                Serial.println("[CLI] Unsafe/used GPIO! Safe ESP32-C3 SuperMini pins: 7 (Left/Top) or 20 (Right/RX).");
                 return;
             }
         }
@@ -197,11 +207,11 @@ static void handleLine(String line, const CliCallbacks& cb) {
         else if (low == "low") AppState.cfg.touch2ActiveHigh = false;
         else if (low.startsWith("pin ")) {
             int p = low.substring(4).toInt();
-            if (p >= 0 && p <= 21 && p != TFT_SCK && p != TFT_MOSI && p != TFT_RST &&
-                p != TFT_DC && p != TFT_CS && p != TFT_BL && p != FACE_BTN && p != AppState.cfg.touchPin) {
+            if (p >= 0 && p <= 255 && isSafeTouchPin(static_cast<uint8_t>(p)) &&
+                static_cast<uint8_t>(p) != AppState.cfg.touchPin) {
                 AppState.cfg.touch2Pin = static_cast<uint8_t>(p);
             } else {
-                Serial.println("[CLI] Unsafe/used GPIO! Recommended free 2nd pin: 20 (RX)");
+                Serial.println("[CLI] Unsafe/used GPIO! Safe distinct 2nd pin: 20 (RX) or 7.");
                 return;
             }
         }
@@ -239,42 +249,55 @@ static void handleLine(String line, const CliCallbacks& cb) {
         if (s2 > 0) {
             String ssid = arg.substring(0, s2);
             String pass = arg.substring(s2 + 1);
-            strncpy(AppState.cfg.wifiSsid, ssid.c_str(), sizeof(AppState.cfg.wifiSsid) - 1);
-            strncpy(AppState.cfg.wifiPass, pass.c_str(), sizeof(AppState.cfg.wifiPass) - 1);
+            if (AppState.lock(50)) {
+                copyCliStr(AppState.cfg.wifiSsid, sizeof(AppState.cfg.wifiSsid), ssid.c_str());
+                copyCliStr(AppState.cfg.wifiPass, sizeof(AppState.cfg.wifiPass), pass.c_str());
+                AppState.unlock();
+            }
             AppState.saveWifi();
             Serial.printf("[CLI] Saved WiFi '%s'. Reconnecting...\n", ssid.c_str());
             if (Net.isStarted()) Net.reconnectNow();
             else Net.start();
         } else {
-            Serial.println("Usage: wifi <ssid> <password>");
+            Serial.println("Usage: wifi <ssid> <password> (for SSIDs with spaces, use 'setup' portal)");
         }
     } else if (cmd == "city" && arg.length() > 0) {
         if (AppState.lock(50)) {
-            strncpy(AppState.cfg.cityName, arg.c_str(), sizeof(AppState.cfg.cityName) - 1);
-            AppState.cfg.weatherLat = 0.0f;
-            AppState.cfg.weatherLon = 0.0f;
-            AppState.saveWeatherLoc();
+            copyCliStr(AppState.cfg.cityName, sizeof(AppState.cfg.cityName), arg.c_str());
+            if (strcasecmp(arg.c_str(), "Hyderabad") == 0) {
+                AppState.cfg.weatherLat = 17.4102f;
+                AppState.cfg.weatherLon = 78.3586f;
+            } else {
+                AppState.cfg.weatherLat = 0.0f;
+                AppState.cfg.weatherLon = 0.0f;
+            }
             AppState.unlock();
         }
+        AppState.saveWeatherLoc();
         Net.requestWeatherRefresh();
         Serial.printf("[CLI] City set to '%s'. Refreshing weather...\n", arg.c_str());
     } else if (cmd == "latlon") {
         char lbl[32] = "";
         float lat = 0, lon = 0;
         int parsed = sscanf(arg.c_str(), "%f %f %31s", &lat, &lon, lbl);
-        if (parsed >= 2) {
+        if (parsed >= 2 && lat >= -90.0f && lat <= 90.0f && lon >= -180.0f && lon <= 180.0f) {
             if (AppState.lock(50)) {
                 AppState.cfg.weatherLat = lat;
                 AppState.cfg.weatherLon = lon;
-                if (parsed >= 3) strncpy(AppState.cfg.cityName, lbl, sizeof(AppState.cfg.cityName) - 1);
-                AppState.saveWeatherLoc();
+                if (parsed >= 3) copyCliStr(AppState.cfg.cityName, sizeof(AppState.cfg.cityName), lbl);
                 AppState.unlock();
             }
+            AppState.saveWeatherLoc();
             Net.requestWeatherRefresh();
             Serial.printf("[CLI] Coordinates set: %.4f, %.4f\n", lat, lon);
+        } else {
+            Serial.println("Usage: latlon <lat -90..90> <lon -180..180> [label]");
         }
     } else if (cmd == "tz" && arg.length() > 0) {
-        strncpy(AppState.cfg.tzInfo, arg.c_str(), sizeof(AppState.cfg.tzInfo) - 1);
+        if (AppState.lock(50)) {
+            copyCliStr(AppState.cfg.tzInfo, sizeof(AppState.cfg.tzInfo), arg.c_str());
+            AppState.unlock();
+        }
         AppState.saveTz();
         Net.applyTimezone();
         Serial.printf("[CLI] Timezone set: %s\n", arg.c_str());
@@ -284,8 +307,11 @@ static void handleLine(String line, const CliCallbacks& cb) {
         Serial.printf("[CLI] 24h clock: %s\n", AppState.cfg.clock24h ? "ON" : "OFF");
     } else if (cmd == "owm") {
         if (arg == "off") {
-            AppState.cfg.owmKey[0] = '\0';
-            AppState.cfg.owmCity[0] = '\0';
+            if (AppState.lock(50)) {
+                AppState.cfg.owmKey[0] = '\0';
+                AppState.cfg.owmCity[0] = '\0';
+                AppState.unlock();
+            }
             AppState.saveOwm();
             Net.requestWeatherRefresh();
             Serial.println("[CLI] Switched back to zero-key Open-Meteo.");
@@ -294,8 +320,11 @@ static void handleLine(String line, const CliCallbacks& cb) {
             if (s2 > 0) {
                 String k = arg.substring(0, s2);
                 String c = arg.substring(s2 + 1);
-                strncpy(AppState.cfg.owmKey, k.c_str(), sizeof(AppState.cfg.owmKey) - 1);
-                strncpy(AppState.cfg.owmCity, c.c_str(), sizeof(AppState.cfg.owmCity) - 1);
+                if (AppState.lock(50)) {
+                    copyCliStr(AppState.cfg.owmKey, sizeof(AppState.cfg.owmKey), k.c_str());
+                    copyCliStr(AppState.cfg.owmCity, sizeof(AppState.cfg.owmCity), c.c_str());
+                    AppState.unlock();
+                }
                 AppState.saveOwm();
                 Net.requestWeatherRefresh();
                 Serial.println("[CLI] OpenWeatherMap configured.");
@@ -344,9 +373,14 @@ static void handleLine(String line, const CliCallbacks& cb) {
             Serial.printf("[CLI] Queued Aura Contrast -> %+d\n", val);
             return;
         } else if (arg.length() > 0) {
-            strncpy(AppState.cfg.auraHost, arg.c_str(), sizeof(AppState.cfg.auraHost) - 1);
-            AppState.cfg.auraEnabled = true;
+            if (AppState.lock(50)) {
+                copyCliStr(AppState.cfg.auraHost, sizeof(AppState.cfg.auraHost), arg.c_str());
+                AppState.cfg.auraLastIp[0] = '\0';
+                AppState.cfg.auraEnabled = true;
+                AppState.unlock();
+            }
             AppState.saveAura();
+            Net.resetAuraEndpoint();
         }
         printAuraStatus();
     } else if (cmd == "scene") {
@@ -357,8 +391,8 @@ static void handleLine(String line, const CliCallbacks& cb) {
         int st = 23, en = 7;
         char onoff[8] = "on";
         if (sscanf(arg.c_str(), "%d %d %7s", &st, &en, onoff) >= 2) {
-            AppState.cfg.nightStartHour = static_cast<uint8_t>(st % 24);
-            AppState.cfg.nightEndHour = static_cast<uint8_t>(en % 24);
+            AppState.cfg.nightStartHour = static_cast<uint8_t>(((st % 24) + 24) % 24);
+            AppState.cfg.nightEndHour = static_cast<uint8_t>(((en % 24) + 24) % 24);
             AppState.cfg.nightEnabled = (strcasecmp(onoff, "off") != 0);
             AppState.saveNight();
             Serial.printf("[CLI] Night mode: %s (%02u:00-%02u:00)\n",

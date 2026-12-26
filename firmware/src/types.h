@@ -385,6 +385,13 @@ private:
     uint32_t _holdMs = 0;
 };
 
+// Strictly validate capacitive touch GPIOs on ESP32-C3 SuperMini.
+// Only GPIO 7 (free) and GPIO 20 (UART0 RX, unused with USB-CDC) are safe:
+// 0=head btn, 1/3/4/5/6/10=TFT, 2/8/9=strapping/BOOT, 11..17=flash, 18..19=USB, 21=UART TX.
+inline bool isSafeTouchPin(uint8_t pin) {
+    return (pin == 7 || pin == 20);
+}
+
 // =============================================================================
 // CAPACITIVE TOUCH SENSOR FSM (TTP223 / behind-case petting pad!)
 // Supports active-HIGH/LOW polarity, multi-pat combos, cuddle hold, & stuck guard.
@@ -407,6 +414,7 @@ public:
         _holding = false;
         _holdLongFired = false;
         _stuckLocked = false;
+        _suppressReleaseTap = false;
     }
 
     TouchEvent update(bool rawPinHigh, bool activeHigh, uint32_t nowMs) {
@@ -428,6 +436,7 @@ public:
             _pressAt = nowMs;
             _holding = false;
             _holdLongFired = false;
+            _suppressReleaseTap = false;
         } else if (_stable && _last) {
             uint32_t held = elapsedMs(nowMs, _pressAt);
             if (held >= STUCK_GUARD_MS) {
@@ -448,6 +457,9 @@ public:
                 _holding = false;
                 _holdLongFired = false;
                 ev = TouchEvent::HOLD_END;
+            } else if (_suppressReleaseTap) {
+                _suppressReleaseTap = false;
+                _tapCount = 0;
             } else {
                 _tapCount++;
                 _lastReleaseAt = nowMs;
@@ -465,6 +477,12 @@ public:
         return ev;
     }
 
+    void clearPendingTaps() {
+        _tapCount = 0;
+        _lastReleaseAt = 0;
+        if (_stable && !_holding) _suppressReleaseTap = true;
+    }
+
     bool isTouched() const { return _stable && !_stuckLocked; }
     bool isHolding() const { return _holding && !_stuckLocked; }
     bool isStuck() const { return _stuckLocked; }
@@ -475,6 +493,7 @@ private:
     bool _holding = false;
     bool _holdLongFired = false;
     bool _stuckLocked = false;
+    bool _suppressReleaseTap = false;
     uint32_t _changedAt = 0;
     uint32_t _pressAt = 0;
     uint32_t _lastReleaseAt = 0;
@@ -502,7 +521,7 @@ public:
     static constexpr uint32_t STROKE_WINDOW_MS = 650;
     static constexpr uint32_t BOTH_HOLD_MS     = 450;
     static constexpr uint32_t BOTH_LONG_MS     = 2800;
-    static constexpr uint32_t SUPPRESS_MS      = 420;
+    static constexpr uint32_t SUPPRESS_MS      = 500;
 
     void reset() {
         _prevL = false; _prevR = false;
@@ -672,7 +691,10 @@ inline const char* modeVlongActionHint(AppMode m, AuraSubView auraSub, bool pomo
         case AppMode::STOPWATCH:  return "3s: RESET LAP";
         case AppMode::BREATHE:    return "3s: RESET BREATH";
         case AppMode::THEME:      return "3s: NIGHT AUTO";
-        default:                  return "3s: ACTION";
+        case AppMode::TIMER_SET:
+        case AppMode::TIMER_RUN:
+        case AppMode::TIMER_DONE:
+        default:                  return "";
     }
 }
 
@@ -861,7 +883,7 @@ inline BreatheFrame computeBreathFrame(uint32_t elapsedMs, BreatheProtocol proto
 
 // Backwards-compatible wrapper for existing callers/tests
 inline BreatheFrame computeBoxBreath(uint32_t elapsedMs, uint8_t phaseSec = 4) {
-    if (phaseSec == 4) return computeBreathFrame(elapsedMs, BreatheProtocol::BOX_4444);
+    if (phaseSec == 0 || phaseSec == 4) return computeBreathFrame(elapsedMs, BreatheProtocol::BOX_4444);
     uint32_t pMs = static_cast<uint32_t>(phaseSec) * 1000UL;
     uint32_t fullMs = pMs * 4UL;
     uint16_t cycle = static_cast<uint16_t>(elapsedMs / fullMs);

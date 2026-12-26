@@ -277,6 +277,8 @@ static void drawBrightnessPage(const AuraState& auraSnap, const ColorTheme& th) 
 
 static void drawContrastPage(const AuraState& auraSnap, const ColorTheme& th) {
     int8_t c = auraSnap.contrastRatio;
+    if (c < -50) c = -50;
+    if (c > 50) c = 50;
     uint16_t deskC = auraSnap.hasDeskColor ? auraSnap.deskColor565 : th.accent;
 
     Gfx::ring(0, 360, 119, 112, th.track);

@@ -86,6 +86,11 @@ static bool cuddling = false;
 static bool hugging = false;
 static uint32_t lastCuddleHeartMs = 0;
 
+// Deferred OTA rollback verification (marks valid once setup + frames + Net.start survive!)
+static bool otaBootVerified = false;
+static uint32_t bootCompleteMs = 0;
+static uint32_t framesRendered = 0;
+
 // Smooth theme cross-fade state
 static ColorTheme themeFrom;
 static ColorTheme themeTo;
@@ -327,9 +332,9 @@ static void handleStereoTouchEvent(StereoTouchEvent sev, uint32_t now, const Aur
             }
             break;
         case StereoTouchEvent::BOTH_HOLD_END:
-            cuddling = false;
             hugging = false;
-            eyes.triggerBlink(now, true, true);
+            cuddling = (touchFsm.isHolding() || touchFsm2.isHolding());
+            if (!cuddling && !sleepingByIdle) eyes.triggerBlink(now, true, true);
             break;
         default:
             break;
@@ -367,6 +372,7 @@ static void setMode(AppMode m) {
     modeHudUntilMs = now + MODE_HUD_MS;
     sleepingByIdle = false;
     cuddling = false;
+    hugging = false;
     eyes.setBreathOverride(-1.0f);
 
     if (m == AppMode::FACES) {
@@ -894,8 +900,7 @@ void setup() {
     Serial.printf("[OTA] Running partition: %s (dual-OTA rollback protection active)\n",
                   Ota.activePartitionLabel());
     Serial.println("Type 'help' for CLI commands (pet, touch, ota, otaweb, Aura Studio).");
-    // Lock in new OTA firmware now that display, canvas, state & pins initialized cleanly!
-    OtaManager::markBootValid();
+    bootCompleteMs = now;
 }
 
 void loop() {
@@ -934,7 +939,11 @@ void loop() {
 
         if (AppState.cfg.touchEnabled && AppState.cfg.touch2Enabled) {
             StereoTouchEvent sev = dualTouch.update(touchFsm.isTouched(), touchFsm2.isTouched(), now);
-            handleStereoTouchEvent(sev, now, auraSnap, activeRenderTheme);
+            if (sev != StereoTouchEvent::NONE) {
+                touchFsm.clearPendingTaps();
+                touchFsm2.clearPendingTaps();
+                handleStereoTouchEvent(sev, now, auraSnap, activeRenderTheme);
+            }
             if (!dualTouch.shouldSuppressSingleTap(now) ||
                 tev1 == TouchEvent::STUCK_RESET || tev2 == TouchEvent::STUCK_RESET) {
                 handleTouchEvent(tev1, -1, now, auraSnap, activeRenderTheme);
@@ -1164,11 +1173,15 @@ void loop() {
 
     // Live interactive hold guidance overlays (never have to memorize button timings!)
     if (holdMs >= ButtonFsm::LONG_MS) {
-        float p = static_cast<float>(holdMs - ButtonFsm::LONG_MS) / static_cast<float>(ButtonFsm::VLONG_MS - ButtonFsm::LONG_MS);
-        if (p > 1.0f) p = 1.0f;
-        Gfx::ring(270, 270 + 360.0f * p, 119, 113, activeRenderTheme.highlight);
-        Gfx::pillBadge(modeVlongActionHint(mode, auraSubView, pomo.phase == PomoPhase::IDLE),
-                       SCREEN_CX, 198, 1, activeRenderTheme.surface, activeRenderTheme.highlight, activeRenderTheme.highlight);
+        const char* vlongHint = (mode == AppMode::STOPWATCH && sw.running)
+            ? ""
+            : modeVlongActionHint(mode, auraSubView, pomo.phase == PomoPhase::IDLE);
+        if (vlongHint[0]) {
+            float p = static_cast<float>(holdMs - ButtonFsm::LONG_MS) / static_cast<float>(ButtonFsm::VLONG_MS - ButtonFsm::LONG_MS);
+            if (p > 1.0f) p = 1.0f;
+            Gfx::ring(270, 270 + 360.0f * p, 119, 113, activeRenderTheme.highlight);
+            Gfx::pillBadge(vlongHint, SCREEN_CX, 198, 1, activeRenderTheme.surface, activeRenderTheme.highlight, activeRenderTheme.highlight);
+        }
     } else if (holdMs >= 180) {
         float p = static_cast<float>(holdMs - 180) / static_cast<float>(ButtonFsm::LONG_MS - 180);
         if (p > 1.0f) p = 1.0f;
@@ -1178,4 +1191,9 @@ void loop() {
     }
 
     cv->flush();
+    framesRendered++;
+    if (!otaBootVerified && framesRendered >= 20 && elapsedMs(now, bootCompleteMs) >= 8000UL) {
+        otaBootVerified = true;
+        OtaManager::markBootValid();
+    }
 }

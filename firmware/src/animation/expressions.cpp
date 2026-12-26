@@ -756,8 +756,10 @@ void drawMiniEyes(int cx, int cy, float t, const EyePhysics& eyes, const ColorTh
         if (pr > 8) pr = 8;
         Gfx::canvas()->fillCircle(lx + gx, cy + tiltDy + gy, pr, th.irisLo);
         Gfx::canvas()->fillCircle(rx + gx, cy - tiltDy + gy, pr, th.irisLo);
-        Gfx::canvas()->fillCircle(lx + gx, cy + tiltDy + gy, pr - 2, th.eyeCore);
-        Gfx::canvas()->fillCircle(rx + gx, cy - tiltDy + gy, pr - 2, th.eyeCore);
+        if (pr > 2) {
+            Gfx::canvas()->fillCircle(lx + gx, cy + tiltDy + gy, pr - 2, th.eyeCore);
+            Gfx::canvas()->fillCircle(rx + gx, cy - tiltDy + gy, pr - 2, th.eyeCore);
+        }
         Gfx::canvas()->fillCircle(lx + gx - 2, cy + tiltDy + gy - 2, 1, th.highlight);
         Gfx::canvas()->fillCircle(rx + gx - 2, cy - tiltDy + gy - 2, 1, th.highlight);
     }

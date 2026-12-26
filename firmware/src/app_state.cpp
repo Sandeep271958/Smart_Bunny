@@ -1,5 +1,6 @@
 #include "app_state.h"
 #include <Preferences.h>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 
@@ -49,6 +50,13 @@ void AppStateStore::load() {
     if (p.isKey("city")) { s = p.getString("city", DEFAULT_CITY_NAME); copyStr(cfg.cityName, sizeof(cfg.cityName), s.c_str()); }
     cfg.weatherLat = p.getFloat("wlat", cfg.weatherLat);
     cfg.weatherLon = p.getFloat("wlon", cfg.weatherLon);
+    if (!std::isfinite(cfg.weatherLat) || !std::isfinite(cfg.weatherLon) ||
+        cfg.weatherLat < -90.0f || cfg.weatherLat > 90.0f ||
+        cfg.weatherLon < -180.0f || cfg.weatherLon > 180.0f) {
+        copyStr(cfg.cityName, sizeof(cfg.cityName), DEFAULT_CITY_NAME);
+        cfg.weatherLat = DEFAULT_WEATHER_LAT;
+        cfg.weatherLon = DEFAULT_WEATHER_LON;
+    }
     if (p.isKey("owmk")) { s = p.getString("owmk", ""); copyStr(cfg.owmKey, sizeof(cfg.owmKey), s.c_str()); }
     if (p.isKey("owmc")) { s = p.getString("owmc", ""); copyStr(cfg.owmCity, sizeof(cfg.owmCity), s.c_str()); }
 
@@ -65,6 +73,17 @@ void AppStateStore::load() {
     cfg.touch2Enabled = p.getBool("tch2En", DEFAULT_TOUCH2_ENABLED);
     cfg.touch2Pin = p.getUChar("tch2Pin", DEFAULT_TOUCH2_PIN);
     cfg.touch2ActiveHigh = p.getBool("tch2Hi", DEFAULT_TOUCH2_ACTIVE_HIGH);
+    if (!isSafeTouchPin(cfg.touchPin)) {
+        cfg.touchPin = DEFAULT_TOUCH_PIN;
+        cfg.touchEnabled = false;
+    }
+    if (!isSafeTouchPin(cfg.touch2Pin)) {
+        cfg.touch2Pin = DEFAULT_TOUCH2_PIN;
+        cfg.touch2Enabled = false;
+    }
+    if (cfg.touch2Enabled && cfg.touch2Pin == cfg.touchPin) {
+        cfg.touch2Enabled = false;
+    }
 
     cfg.themeIndex = p.getUChar("theme", 0) % static_cast<uint8_t>(ThemeId::THEME_COUNT);
     cfg.exprIndex  = p.getUChar("expr", 0) % static_cast<uint8_t>(ExprId::EXPR_COUNT);
@@ -91,53 +110,89 @@ void AppStateStore::load() {
 }
 
 void AppStateStore::saveWifi() {
+    char ssid[sizeof(cfg.wifiSsid)], pass[sizeof(cfg.wifiPass)];
+    if (!lock(50)) return;
+    copyStr(ssid, sizeof(ssid), cfg.wifiSsid);
+    copyStr(pass, sizeof(pass), cfg.wifiPass);
+    unlock();
     Preferences p;
     if (!p.begin("sbunny", false)) return;
-    p.putString("ssid", cfg.wifiSsid);
-    p.putString("pass", cfg.wifiPass);
+    p.putString("ssid", ssid);
+    p.putString("pass", pass);
     p.end();
 }
 
 void AppStateStore::saveWeatherLoc() {
+    char city[sizeof(cfg.cityName)];
+    float lat = DEFAULT_WEATHER_LAT, lon = DEFAULT_WEATHER_LON;
+    if (!lock(50)) return;
+    copyStr(city, sizeof(city), cfg.cityName);
+    lat = cfg.weatherLat;
+    lon = cfg.weatherLon;
+    unlock();
     Preferences p;
     if (!p.begin("sbunny", false)) return;
-    p.putString("city", cfg.cityName);
-    p.putFloat("wlat", cfg.weatherLat);
-    p.putFloat("wlon", cfg.weatherLon);
+    p.putString("city", city);
+    p.putFloat("wlat", lat);
+    p.putFloat("wlon", lon);
     p.end();
 }
 
 void AppStateStore::saveOwm() {
+    char key[sizeof(cfg.owmKey)], city[sizeof(cfg.owmCity)];
+    if (!lock(50)) return;
+    copyStr(key, sizeof(key), cfg.owmKey);
+    copyStr(city, sizeof(city), cfg.owmCity);
+    unlock();
     Preferences p;
     if (!p.begin("sbunny", false)) return;
-    p.putString("owmk", cfg.owmKey);
-    p.putString("owmc", cfg.owmCity);
+    p.putString("owmk", key);
+    p.putString("owmc", city);
     p.end();
 }
 
 void AppStateStore::saveTz() {
+    char tz[sizeof(cfg.tzInfo)];
+    bool c24h = false;
+    if (!lock(50)) return;
+    copyStr(tz, sizeof(tz), cfg.tzInfo);
+    c24h = cfg.clock24h;
+    unlock();
     Preferences p;
     if (!p.begin("sbunny", false)) return;
-    p.putString("tz", cfg.tzInfo);
-    p.putBool("c24h", cfg.clock24h);
+    p.putString("tz", tz);
+    p.putBool("c24h", c24h);
     p.end();
 }
 
 void AppStateStore::saveAura() {
+    bool en = true, pomo = true, mir = false;
+    char host[sizeof(cfg.auraHost)], ip[sizeof(cfg.auraLastIp)];
+    if (!lock(50)) return;
+    en = cfg.auraEnabled;
+    pomo = cfg.auraAutoPomodoro;
+    mir = cfg.auraMirrorTheme;
+    copyStr(host, sizeof(host), cfg.auraHost);
+    copyStr(ip, sizeof(ip), cfg.auraLastIp);
+    unlock();
     Preferences p;
     if (!p.begin("sbunny", false)) return;
-    p.putBool("auraEn", cfg.auraEnabled);
-    p.putBool("auraPomo", cfg.auraAutoPomodoro);
-    p.putBool("auraMir", cfg.auraMirrorTheme);
-    p.putString("auraH", cfg.auraHost);
-    p.putString("auraIp", cfg.auraLastIp);
+    p.putBool("auraEn", en);
+    p.putBool("auraPomo", pomo);
+    p.putBool("auraMir", mir);
+    p.putString("auraH", host);
+    p.putString("auraIp", ip);
     p.end();
 }
 
 void AppStateStore::saveOta() {
+    char otaP[sizeof(cfg.otaPass)];
+    if (!lock(50)) return;
+    copyStr(otaP, sizeof(otaP), cfg.otaPass);
+    unlock();
     Preferences p;
     if (!p.begin("sbunny", false)) return;
-    p.putString("otaP", cfg.otaPass);
+    p.putString("otaP", otaP);
     p.end();
 }
 

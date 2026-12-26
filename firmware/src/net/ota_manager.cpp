@@ -5,6 +5,7 @@
 #include "../display/gfx_primitives.h"
 #include "../animation/themes.h"
 #include <ArduinoOTA.h>
+#include <WiFi.h>
 #include <esp_ota_ops.h>
 #include <cstdio>
 
@@ -62,6 +63,8 @@ void OtaManager::begin() {
         _updating = true;
         _lastPct = 255;
         Net.setOtaActive(true);
+        Net.waitUntilIdle(400);
+        WiFi.setSleep(false);
         analogWrite(TFT_BL, gammaPwm(BL_NORMAL));
         const char* kind = (ArduinoOTA.getCommand() == U_FLASH) ? "FIRMWARE" : "FILESYSTEM";
         Serial.printf("[OTA] Start updating %s (partition: %s)\n", kind, activePartitionLabel());
@@ -71,6 +74,7 @@ void OtaManager::begin() {
     ArduinoOTA.onProgress([this](unsigned int progress, unsigned int total) {
         if (total == 0) return;
         uint8_t pct = static_cast<uint8_t>((static_cast<uint64_t>(progress) * 100ULL) / total);
+        if (pct > 100) pct = 100;
         if (pct == _lastPct || (pct < 100 && _lastPct != 255 && (pct - _lastPct) < 2)) return;
         _lastPct = pct;
         char sub[28];
@@ -96,6 +100,7 @@ void OtaManager::begin() {
         drawProgressScreen(_lastPct == 255 ? 0 : _lastPct, "OTA FAILED", msg, getTheme(AppState.cfg.themeIndex).danger);
         delay(1800);
         _updating = false;
+        WiFi.setSleep(true);
         Net.setOtaActive(false);
     });
 

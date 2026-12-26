@@ -405,7 +405,10 @@ static void testWsFrameDecoderEdgeCases() {
     for (uint8_t b : cls) ev = dec.feed(b);
     assert(ev == WsRxEvent::CLOSE);
     assert(isHttp101Upgrade("HTTP/1.1 101 Switching Protocols") == true);
+    assert(isHttp101Upgrade("HTTP/1.1 101") == true);
     assert(isHttp101Upgrade("HTTP/1.1 404 Not Found") == false);
+    assert(isHttp101Upgrade("HTTP/1.1 404 Not Found 101") == false);
+    assert(isHttp101Upgrade("HTTP/2.0 101 Switching Protocols") == false);
 
     // 7. Reconnect exponential backoff + mDNS re-resolve cadence
     AuraReconnectPolicy rp;
@@ -585,8 +588,76 @@ static void testDualTouchCoordinator() {
     std::cout << "[PASS] DualTouchCoordinator (STROKE_LR/RL, BOTH_TAP, cheek-squish hug & suppression) verified\n";
 }
 
+static void testAuditRegressions() {
+    // 1. Strict ESP32-C3 SuperMini safe touch GPIO whitelist (only GPIO 7 and 20)
+    for (int p = 0; p <= 25; p++) {
+        bool expected = (p == 7 || p == 20);
+        assert(isSafeTouchPin(static_cast<uint8_t>(p)) == expected);
+    }
+
+    // 2. Fragmented binary frame (0x02 + 0x00) skipped without leaking into text buffer
+    WsFrameDecoder dec;
+    dec.reset();
+    auto bin1 = makeServerWsFrame(0x02, std::string(16, '\x55'));
+    auto bin2 = makeServerWsFrame(0x80, std::string(16, '\xAA'));
+    for (uint8_t b : bin1) assert(dec.feed(b) == WsRxEvent::NONE);
+    for (uint8_t b : bin2) assert(dec.feed(b) == WsRxEvent::NONE);
+    auto txt = makeServerWsFrame(0x81, "{\"ok\":1}");
+    WsRxEvent ev = WsRxEvent::NONE;
+    for (uint8_t b : txt) ev = dec.feed(b);
+    assert(ev == WsRxEvent::TEXT && std::strcmp(dec.textPayload(), "{\"ok\":1}") == 0);
+
+    // 3. computeBoxBreath with phaseSec=0 never divides by zero
+    auto b0 = computeBoxBreath(1000, 0);
+    assert(b0.phaseSec == 4);
+
+    // 4. 24.8-day rollover without boop never triggers ghost boop
+    EyePhysics eyes;
+    eyes.reset(0);
+    eyes.updateForMood(0x90000000u, 1.0f, ExprId::CHILL);
+    assert(eyes.boopFlash() == 0.0f && eyes.crossEyeBias() == 0.0f);
+
+    // 5. Dual swipe clears pending single-pad taps so no trailing ghost tap fires
+    TouchFsm tL, tR;
+    DualTouchCoordinator dt;
+    tL.reset(); tR.reset(); dt.reset();
+    tL.update(true, true, 100);  tL.update(true, true, 140);
+    tL.update(false, true, 200); tL.update(false, true, 240);
+    dt.update(true, false, 140);
+    dt.update(false, false, 240);
+    tR.update(true, true, 320);  tR.update(true, true, 360);
+    assert(dt.update(false, true, 360) == StereoTouchEvent::STROKE_LR);
+    tL.clearPendingTaps();
+    tR.clearPendingTaps();
+    tR.update(false, true, 420); tR.update(false, true, 460);
+    assert(tL.update(false, true, 850) == TouchEvent::NONE);
+    assert(tR.update(false, true, 850) == TouchEvent::NONE);
+
+    // 6. TIMER_* modes emit empty VLONG hint (no misleading "3s: ACTION")
+    assert(std::strlen(modeVlongActionHint(AppMode::TIMER_SET, AuraSubView::SCENES, true)) == 0);
+    assert(std::strlen(modeVlongActionHint(AppMode::TIMER_RUN, AuraSubView::SCENES, true)) == 0);
+    assert(std::strlen(modeVlongActionHint(AppMode::TIMER_DONE, AuraSubView::SCENES, true)) == 0);
+
+    // 7. Worst-case Aura Studio scene JSON (longest ID/effect strings) fits inside jsonBuf[520] & frameBuf[548]
+    AuraScene longest = {
+        "emerald-rainforest", "MALDIVES", true, 100, -50,
+        "#14b8a6", 100, "bioluminescent-tide", 100, 100,
+        100, "rgb", "#1e3a8a", 6500,
+        100, "rgb", "#0f172a", 6500,
+        0, 0, 0
+    };
+    char jbuf[520];
+    int jlen = formatAuraSceneJson(longest, jbuf, sizeof(jbuf));
+    assert(jlen > 100 && jlen < 520);
+    uint8_t mask[4] = {1, 2, 3, 4}, wire[548];
+    uint32_t wlen = encodeWsTextFrame(reinterpret_cast<const uint8_t*>(jbuf), static_cast<uint32_t>(jlen), mask, wire, sizeof(wire));
+    assert(wlen > 0 && wlen <= sizeof(wire));
+
+    std::cout << "[PASS] Audit regressions (pin whitelist, frag-bin, 24.8d boop, swipe-tap, VLONG, max JSON=" << jlen << "B) verified\n";
+}
+
 int main() {
-    std::cout << "=== Smart Bunny v2.3 Host Simulation Test Suite ===\n";
+    std::cout << "=== Smart Bunny v2.3.1 Host Simulation Test Suite ===\n";
     testFastTrigLut();
     testSpringDamperConvergence();
     testLargeDtStability();
@@ -606,6 +677,7 @@ int main() {
     testRoundDisplaySafeZoneGeometry();
     testHyderabadDefaultAndZeroCoords();
     testDualTouchCoordinator();
-    std::cout << "ALL 19 TEST SUITES PASSED!\n";
+    testAuditRegressions();
+    std::cout << "ALL 20 TEST SUITES PASSED!\n";
     return 0;
 }
